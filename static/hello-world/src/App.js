@@ -5,7 +5,10 @@ import MetricCard from './components/MetricCard';
 import ProjectHealth from './components/ProjectHealth';
 import SprintProgress from './components/SprintProgress';
 import DashboardSprintProgress from './components/DashboardSprintProgress';
+import SprintBurndownChart from './components/SprintBurndownChart';
 import SprintIssuesTable from './components/SprintIssuesTable';
+import TeamVelocity from './components/TeamVelocity';
+import ProjectAnalytics from './components/ProjectAnalytics';
 import RecentIssuesTable from './components/RecentIssuesTable';
 import AIAssistantPanel from './components/AIAssistantPanel';
 import StatePanel from './components/StatePanel';
@@ -189,7 +192,12 @@ function App() {
                             />
                         )}
                         {activePage === 'projects' && (
-                            <ProjectsPage projects={jiraData.dashboard.healthProjects} />
+                            <ProjectsPage
+                                projects={jiraData.dashboard.healthProjects}
+                                metrics={jiraData.dashboard.metrics}
+                                completionTrend={jiraData.dashboard.completionTrend}
+                                projectName={selectedProject?.name || 'All projects'}
+                            />
                         )}
                     </>
                 )}
@@ -231,7 +239,7 @@ function DashboardPage({ metrics, projects, issues, projectName, onLoadMore, has
                 <MetricCard label="Total open issues" value={formatMetric(metrics.open)} caption={getMetricCaption(metrics.open, 'Unresolved issues visible to you')} icon="layers" accent="blue" incomplete={!metrics.open.complete} />
                 <MetricCard label="Overdue tasks" value={formatMetric(metrics.overdue)} caption={getMetricCaption(metrics.overdue, 'Unresolved and due before today')} icon="alert" accent="rose" incomplete={!metrics.overdue.complete} />
                 <MetricCard label="Due soon" value={formatMetric(metrics.dueSoon)} caption={getMetricCaption(metrics.dueSoon, 'Today through the next 7 days')} icon="calendar" accent="amber" incomplete={!metrics.dueSoon.complete} />
-                <MetricCard label="Blocked tasks" value={formatMetric(metrics.blocked)} caption={metrics.blocked.complete ? 'Verified unresolved blockers' : metrics.blocked.note || 'Some linked issues could not be verified'} icon="block" accent="violet" incomplete={!metrics.blocked.complete} />
+                <MetricCard label="Blocked issues" value={formatMetric(metrics.blocked)} caption={metrics.blocked.complete ? 'Unique open issues with a verified unresolved blocker' : metrics.blocked.note || 'Some linked issues could not be verified'} icon="block" accent="violet" incomplete={!metrics.blocked.complete} />
             </section>
 
             <section className="content-grid content-grid--overview">
@@ -254,7 +262,7 @@ function DashboardPage({ metrics, projects, issues, projectName, onLoadMore, has
     );
 }
 
-function ProjectsPage({ projects }) {
+function ProjectsPage({ projects, metrics, completionTrend, projectName }) {
     return (
         <div className="page-content">
             <PageIntro
@@ -262,6 +270,7 @@ function ProjectsPage({ projects }) {
                 title="Project health"
                 description="Explainable delivery alerts based on Jira issues visible to your account."
             />
+            <ProjectAnalytics metrics={metrics} completionTrend={completionTrend} projectName={projectName} />
             <ProjectHealth projects={projects} expanded />
         </div>
     );
@@ -377,6 +386,15 @@ function SprintsPage({ data, projectSelectionInvalid = false }) {
                         </div>
                     )}
 
+                    {data.selectedBoardId && ['ready', 'partial', 'empty'].includes(data.sprintListStatus) && (
+                        <TeamVelocity
+                            status={data.teamVelocityStatus}
+                            data={data.teamVelocity}
+                            boardName={data.boards.find((board) => String(board.id) === String(data.selectedBoardId))?.name}
+                            onRetry={data.refresh}
+                        />
+                    )}
+
                     {data.selectedBoardId && ['ready', 'partial'].includes(data.sprintListStatus) && displayedSprint && (
                         <>
                             {['idle', 'loading'].includes(data.sprintStatus) && (
@@ -394,6 +412,16 @@ function SprintsPage({ data, projectSelectionInvalid = false }) {
                                     issuesComplete={data.issuesComplete}
                                     boardName={data.boards.find((board) => String(board.id) === String(data.selectedBoardId))?.name}
                                     expanded
+                                />
+                            )}
+                            {['ready', 'error'].includes(data.sprintStatus) && (
+                                <SprintBurndownChart
+                                    status={data.burndownStatus}
+                                    data={data.burndown}
+                                    error={data.burndownError}
+                                    boardName={data.boards.find((board) => String(board.id) === String(data.selectedBoardId))?.name}
+                                    sprintName={displayedSprint.name}
+                                    onRetry={data.refresh}
                                 />
                             )}
                             {['ready', 'error'].includes(data.sprintStatus) && (

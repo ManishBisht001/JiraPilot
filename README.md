@@ -1,105 +1,142 @@
-# JiraPilot – AI Project Manager
+# JiraPilot
 
-JiraPilot is an Atlassian Forge app for Jira project visibility. Its planned MVP is a read-only global dashboard that combines real Jira project and issue data with portfolio analytics, overdue work detection, sprint insights, and Rovo-assisted project summaries and recommendations.
+JiraPilot is a read-only Jira global page for project health and delivery analytics. It uses the signed-in user's Jira access and displays partial or unavailable results when Jira does not return enough data to verify a metric.
 
-## Current state
+## Current implementation
 
-The repository is a Jira global page built with **Forge Custom UI and React**. It is not a UI Kit app. Phase 2 reads projects and issues directly from Jira through Forge Bridge; sprint APIs and Rovo integration remain planned for later phases.
+Phase 3 Milestones 1–6 are implemented. The app includes:
+
+- A portfolio dashboard with visible project health signals, overdue work, due-soon work, verified blockers, and recent issues.
+- Project analytics for total, unresolved, current Done, overdue, and due-soon issues within the selected project scope.
+- Project health reasons with open, overdue, due-soon, stale, unresolved blocker, and affected open issue counts.
+- Scrum board and sprint selection, active sprint issue-count progress, sprint issue lists, and a history-based burndown when Jira history can be verified.
+- Closed-sprint visible Done issue counts and a mean across up to the six most recent fully verified closed sprints.
+- Loading, empty, error, partial, and unavailable states for Jira data paths.
+
+The completion chart groups **issues currently in the Done status category** by Jira resolution month. It is a distribution for the current Done cohort, not a complete historical completion trend: issues that were resolved and later reopened are not included.
+
+## AI and future features
+
+The AI Assistant page and dashboard panel are previews only. JiraPilot does not currently connect to Rovo or another AI service, generate AI recommendations, or send Jira data to an AI service. The suggested prompts only show preview feedback. Saved reports and weekly summaries are also not implemented.
+
+## Technology stack
+
+- Atlassian Forge Jira global page.
+- Forge Custom UI with React 16 and standard HTML/CSS.
+- `@forge/bridge` `requestJira` for current-user-authorized Jira reads.
+- Create React App (`react-scripts`) for the frontend production build and Jest test runner.
+- Forge Node.js 26 runtime for the existing resolver module.
 
 ## Architecture
 
-- `manifest.yml` declares the Jira global page, the static frontend resource, the existing starter resolver, and the `read:jira-work` scope.
-- `static/hello-world/` contains the React Custom UI app and its independent npm package and lockfile.
-- `static/hello-world/src/api/jiraClient.js` calls the Jira project search and enhanced JQL issue search endpoints using `requestJira` from `@forge/bridge`.
-- `static/hello-world/src/hooks/useJiraDashboardData.js` paginates project and issue searches, handles refresh and request states, and coordinates verified blocker lookups.
-- `static/hello-world/src/data/normalizeJiraData.js` maps Jira responses into dashboard data and calculates explainable health signals.
-- Frontend Jira requests run as the current user. The user's Jira permissions and the app's declared scopes both apply.
-- `src/index.js` still contains an unused starter resolver. The Jira dashboard does not invoke it; it is not used to make Jira requests.
-- Use the resolver for backend-only responsibilities such as secure settings, storage, or AI integrations. Keep credentials out of frontend assets.
-- Rovo integration is planned as an optional action that opens a contextual Rovo conversation. The Forge Bridge Rovo API opens the chat sidebar; it does not return the conversation response to the dashboard.
+- `manifest.yml` wires the Jira global page to `static/hello-world/build` and declares the existing resolver function.
+- `static/hello-world/src/api/jiraClient.js` wraps Jira requests, timeouts, API errors, offset pagination, and token pagination.
+- `static/hello-world/src/hooks/useJiraDashboardData.js` coordinates project analytics, recent issue pagination, and verified blocker lookups.
+- `static/hello-world/src/hooks/useJiraSprintData.js` loads boards, sprint lists, visible sprint issues, changelogs, and velocity data.
+- `static/hello-world/src/data/` contains pure metric and timeline calculations.
+- React components render the dashboard, project analytics, project health, sprint progress, burndown, velocity, and data states.
+- The resolver in `src/index.js` is retained from the starter app and is not called by the frontend. It returns static text and does not access Jira.
 
-## Requirements
+Jira requests run through Forge Bridge as the current user. Jira project permissions and issue-level security still limit the visible data. The app does not use storage, external analytics services, or Jira write operations.
 
-- Node.js and npm for both package directories.
-- Forge CLI access, authenticated with `forge login` when needed, and an Atlassian Jira development site for end-to-end testing and deployment.
-- Access to the Jira projects and issues the app is expected to display.
+## Metric definitions
 
-## Setup
+- **Total issues:** visible issues returned for the selected project scope.
+- **Open issues:** visible issues whose Jira `resolution` is empty.
+- **Completed issues:** visible issues currently in the Jira Done status category.
+- **Overdue:** unresolved issues due before the current day in Jira's JQL date context. Issues due today are not overdue.
+- **Due soon:** unresolved issues due today through seven days from today, inclusive.
+- **Stale:** unresolved issues whose `updated` timestamp is earlier than the start of the day 14 days ago. This is an attention signal, not proof that work is inactive.
+- **Blocked issue:** a visible open issue with an explicit Jira link direction saying it is blocked by another issue, where that linked blocker is visible and has an empty resolution. Blockers are deduplicated by key; affected issues are deduplicated by key and attributed to the affected issue's project.
+- **Project health:** “At risk” when overdue unresolved work exists; “Needs attention” when there is no overdue work but due-soon, stale, or verified unresolved blocker signals exist; “No current alerts” only when all required checks are complete and those signals are zero. Incomplete checks produce “Data incomplete,” not a health score.
+- **Active sprint progress:** visible issues in the selected active sprint whose current Jira status category is Done, divided by all visible issues in that sprint. This is issue-count progress, not story-point progress. Missing status categories or incomplete issue pagination suppress the percentage.
+- **Team velocity:** current Done-category issues visible in each closed sprint on the selected Scrum board. The average is the arithmetic mean across the six most recent closed sprints with complete visible issue pagination and verifiable dates, or fewer when six are not available.
+- **Sprint burndown:** remaining visible sprint issues reconstructed from Jira status and sprint-membership changelogs. It is unavailable when the necessary history cannot be verified.
 
-Install the backend and frontend dependencies from their respective package directories:
+Partial positive counts are marked as lower bounds. If an incomplete query returns no verified issues, the value is unavailable rather than zero.
+
+## Requirements and setup
+
+Install Node.js/npm and Forge CLI. Authenticate the CLI with `forge login` when needed. Use a Jira site with access to the projects and, for sprint features, Jira Software boards and sprint data.
+
+From the repository root, install Forge package dependencies:
 
 ```powershell
-# From the JiraPilot repository root
 npm ci
+```
 
-# Install the Custom UI frontend dependencies
+Install the Custom UI dependencies from its package directory:
+
+```powershell
 Set-Location static/hello-world
 npm ci
 ```
 
-If lockfiles need to be updated after an approved dependency change, use `npm install` in the package directory that owns the dependency and review the resulting lockfile. Do not add a dependency just to implement a feature already covered by the existing stack.
+## Development and validation
 
-## Development workflow
+Start the Custom UI development server:
 
-1. Start the Custom UI development server from `static/hello-world`:
+```powershell
+Set-Location static/hello-world
+npm start
+```
 
-   ```powershell
-   npm start
-   ```
+Use an installed development app and Jira site for Forge Bridge and live Jira testing. Start the Forge tunnel from the repository root in a separate terminal:
 
-2. In a separate terminal, start the Forge development tunnel from the JiraPilot repository root:
+```powershell
+forge tunnel
+```
 
-   ```powershell
-   forge tunnel
-   ```
+Build the production resource and run the frontend tests from `static/hello-world`:
 
-   Use an installed development app and site to exercise Forge Bridge and Jira APIs in Jira context. A plain browser preview without the Forge tunnel does not provide the Jira request context. Run all other Forge CLI commands from the repository root as well.
+```powershell
+npm run build
+npm test -- --watchAll=false
+```
 
-3. Build the production frontend bundle from `static/hello-world`:
+Run the Forge manifest checks from the repository root:
 
-   ```powershell
-   npm run build
-   ```
+```powershell
+forge lint
+```
 
-   The output is `static/hello-world/build`, which is the resource path declared in `manifest.yml`.
+Deploy only after review and explicit release approval:
 
-4. Validate the Forge app from the repository root:
+```powershell
+forge deploy --non-interactive --e development
+```
 
-   ```powershell
-   forge lint
-   ```
+Install on a Jira site only when needed:
 
-5. After code changes are reviewed and ready, deploy to development:
+```powershell
+forge install --non-interactive --site <site-url> --product jira --environment development
+```
 
-   ```powershell
-   forge deploy --non-interactive --e development
-   ```
+An app upgrade is needed when scopes or other installation-affecting manifest settings change. Code-only deployment does not require `forge install --upgrade`.
 
-6. Install the app on a Jira site when needed:
+## Required Jira permissions
 
-   ```powershell
-   forge install --non-interactive --site <site-url> --product jira --environment development
-   ```
+`manifest.yml` declares only read scopes used by the project, issue, board, sprint, and JQL APIs:
 
-   When a later change adds scopes or egress permissions, deploy the manifest change and then upgrade the installation.
+- `read:jira-work`
+- `read:board-scope:jira-software`
+- `read:project:jira`
+- `read:sprint:jira-software`
+- `read:issue-details:jira`
+- `read:jql:jira`
 
-## MVP scope
+There are no Jira write scopes.
 
-The approved MVP definition and metric rules are in [`docs/MVP_SCOPE.md`](docs/MVP_SCOPE.md). It covers visible projects, read-only project and issue analytics, overdue work, sprint insights, and a Rovo chat handoff.
+## Known limitations
 
-## Checks and limitations
+- Jira visibility, issue security, licensing, API limits, and field availability can make results incomplete for a user's account.
+- The app does not store snapshots. Project resolution-date distribution uses only issues currently in Done; it cannot reconstruct all historical completions or reopened issues.
+- Sprint progress and velocity use visible issue counts and current status categories, not story points or historical sprint-end snapshots.
+- Burndown depends on complete issue, status, sprint membership, and changelog data. A chart is withheld when those histories cannot be reconstructed safely.
+- Team velocity loads closed sprint issue pages from the selected board, with up to three sprint requests in flight. Large boards can take time or hit Jira rate limits.
+- Reports, Rovo integration, and AI-generated summaries or recommendations are future work. No AI advice is currently implemented.
+- This repository has not been live-tested against every Jira permission configuration, project workflow, board, or tenant-specific status setup.
 
-- No automated test script is currently defined in the frontend package. Validate frontend changes with the production build and validate manifest changes with `forge lint`.
-- Jira results are limited by the current user's Jira permissions, issue security, available fields, and API pagination or rate limits.
-- Overdue, due-soon, and stale date ranges are evaluated by JQL in the current user's Jira context. Large projects require multiple paginated reads; incomplete responses are marked rather than treated as zero.
-- Blocked counts include only issues whose incoming blocking link and unresolved blocker can both be verified. Unavailable linked issues make the count incomplete.
-- Sprint insights depend on accessible Jira Software boards and sprint data and are not connected in Phase 2. Rovo is also not connected yet.
-- The unused starter resolver logs its request and returns static text. The dashboard does not call it; avoid logging full Jira or AI payloads if backend behavior is added later.
+## Project scope notes
 
-## Forge references
-
-- [Forge Custom UI](https://developer.atlassian.com/platform/forge/extend-ui-with-custom-options/)
-- [Forge resolver](https://developer.atlassian.com/platform/forge/runtime-reference/forge-resolver/)
-- [Forge Bridge `requestJira`](https://developer.atlassian.com/platform/forge/apis-reference/ui-api-bridge/requestJira/)
-- [Forge Bridge Rovo API](https://developer.atlassian.com/platform/forge/apis-reference/ui-api-bridge/rovo/)
-- [Forge manifest permissions](https://developer.atlassian.com/platform/forge/manifest-reference/permissions/)
+See [docs/MVP_SCOPE.md](docs/MVP_SCOPE.md) for the product scope, metric definitions, and read-only access model.

@@ -2,6 +2,7 @@ import React from 'react';
 import Icon from './Icon';
 import ProgressBar from './ProgressBar';
 import StatePanel from './StatePanel';
+import { summarizeSprintProgress } from '../data/sprintMetrics';
 
 function formatDate(value) {
     if (!value) return 'Not set';
@@ -34,10 +35,8 @@ function SprintProgress({ sprint, issues = [], issuesComplete = false, boardName
         );
     }
 
-    const completedIssues = issues.filter((issue) => issue.fields?.status?.statusCategory?.key === 'done').length;
-    const completion = issuesComplete && issues.length
-        ? Math.round((completedIssues / issues.length) * 100)
-        : null;
+    const progress = summarizeSprintProgress(issues, issuesComplete);
+    const completedIssues = progress.completedCount;
 
     return (
         <section className={`panel sprint-panel${expanded ? ' sprint-panel--expanded' : ''}`}>
@@ -59,13 +58,13 @@ function SprintProgress({ sprint, issues = [], issuesComplete = false, boardName
                 </div>
             </div>
 
-            {completion !== null && (
+            {progress.completion !== null && (
                 <>
                     <div className="sprint-progress-heading">
                         <span>Issues completed</span>
-                        <strong>{completedIssues} / {issues.length} · {completion}%</strong>
+                        <strong>{completedIssues} / {issues.length} · {progress.completion}%</strong>
                     </div>
-                    <ProgressBar value={completion} label={`${sprint.name || 'Sprint'} issue completion`} />
+                    <ProgressBar value={progress.completion} label={`${sprint.name || 'Sprint'} issue completion`} />
                     <div className="sprint-stats">
                         <div><strong>{completedIssues}<span>/{issues.length}</span></strong><small>Issues complete</small></div>
                         <div><strong>{issues.length}</strong><small>Visible sprint issues</small></div>
@@ -78,6 +77,9 @@ function SprintProgress({ sprint, issues = [], issuesComplete = false, boardName
             )}
             {!issuesComplete && issues.length > 0 && (
                 <p className="sprint-data-note">{issues.length} issues loaded. Progress is unavailable until Jira issue pagination finishes.</p>
+            )}
+            {issues.length > 0 && !progress.statusDataComplete && (
+                <p className="sprint-data-note">Jira omitted a status category for one or more visible issues. Sprint progress counts are unavailable.</p>
             )}
 
             <div className="sprint-goal">

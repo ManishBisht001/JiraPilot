@@ -36,24 +36,31 @@ function ProjectHealth({ projects, expanded = false }) {
                                 <strong>{project.name}</strong>
                                 <span>{project.group}</span>
                             </div>
-                            <span className={`health-badge health-badge--${project.health.tone}`}>
+                            <span className={`health-badge health-badge--${project.health.tone}`} title={project.health.reason}>
                                 <span className="health-badge__dot" />{project.health.label}
                             </span>
                         </div>
 
-                        <div className="project-health-item__signals" aria-label={`${project.name} issue signals`}>
+                        <div className="project-health-item__signals" aria-label={`${project.name} issue and blocker counts`}>
                             <span><strong>{formatValue(project.metrics.open)}</strong> open</span>
                             <span className={project.metrics.overdue.value > 0 ? 'text-danger' : ''}>
                                 {project.metrics.overdue.value > 0 && <Icon name="alert" size={12} />}
                                 <strong>{formatValue(project.metrics.overdue)}</strong> overdue
                             </span>
                             <span><strong>{formatValue(project.metrics.dueSoon)}</strong> due soon</span>
-                            <span><strong>{formatValue(project.metrics.blocked)}</strong> blocked</span>
+                            <span><strong>{formatValue(project.metrics.stale)}</strong> stale</span>
+                            <span><strong>{formatValue(project.metrics.unresolvedBlockers)}</strong> unresolved blockers</span>
+                            <span><strong>{formatValue(project.metrics.blocked)}</strong> blocked issues</span>
                         </div>
+                        <p className={`project-health-item__reason${project.health.complete ? '' : ' project-health-item__reason--incomplete'}`}>
+                            <strong>{project.health.label}:</strong> {project.health.reason}
+                        </p>
                     </article>
                 ))}
             </div>
-            {!expanded && <p className="panel-footnote">Health reflects visible overdue, due-soon, blocked, and stale issue signals. It is not a completion forecast.</p>}
+            <p className="panel-footnote">
+                “At risk” means one or more overdue unresolved issues. “Needs attention” means no overdue issue, but a due-soon issue, a stale issue not updated in 14+ days, or a verified unresolved blocker exists. “No current alerts” requires complete checks with zero of those signals. Unresolved blockers are deduplicated by issue key and attributed to the affected open issue’s project; each affected issue is counted once.
+            </p>
         </section>
     );
 }

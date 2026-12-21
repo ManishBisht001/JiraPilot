@@ -2,6 +2,7 @@ import React from 'react';
 import Icon from './Icon';
 import ProgressBar from './ProgressBar';
 import StatePanel from './StatePanel';
+import { summarizeSprintProgress } from '../data/sprintMetrics';
 
 function formatDate(value) {
     if (!value) return 'Not set';
@@ -21,13 +22,16 @@ function DashboardSprintProgress({ data, onRetry }) {
     const isActiveSprintSelected = activeSprint && String(data.selectedSprintId) === String(activeSprint.id);
     const sprint = isActiveSprintSelected ? data.sprint || activeSprint : activeSprint;
     const issues = isActiveSprintSelected ? data.issues : [];
-    const completedIssues = issues.filter((issue) => issue.fields?.status?.statusCategory?.key === 'done').length;
-    const remainingIssues = Math.max(0, issues.length - completedIssues);
-    const hasCompleteIssueData = isActiveSprintSelected && data.issuesStatus === 'ready' && data.issuesComplete;
+    const progress = summarizeSprintProgress(issues, isActiveSprintSelected && data.issuesComplete);
+    const completedIssues = progress.completedCount;
+    const remainingIssues = progress.remainingCount;
     const hasPartialIssueData = isActiveSprintSelected && data.issuesStatus === 'partial';
-    const completion = hasCompleteIssueData && issues.length
-        ? Math.round((completedIssues / issues.length) * 100)
-        : null;
+    const hasIncompleteStatusData = isActiveSprintSelected
+        && ['ready', 'partial'].includes(data.issuesStatus)
+        && !progress.statusDataComplete;
+    const showIssueMetrics = isActiveSprintSelected
+        && ['ready', 'partial'].includes(data.issuesStatus)
+        && issues.length > 0;
 
     return (
         <section className="panel sprint-panel dashboard-sprint-panel">
@@ -164,35 +168,40 @@ function DashboardSprintProgress({ data, onRetry }) {
                         />
                     )}
 
-                    {(hasCompleteIssueData && issues.length > 0 || hasPartialIssueData && issues.length > 0) && (
+                    {showIssueMetrics && (
                         <>
                             <div className="dashboard-sprint-metrics" aria-label="Sprint issue totals">
                                 <div>
-                                    <span>{hasPartialIssueData ? 'Loaded issues' : 'Total issues'}</span>
+                                    <span>{hasPartialIssueData || hasIncompleteStatusData ? 'Loaded issues' : 'Total issues'}</span>
                                     <strong>{issues.length}</strong>
                                 </div>
                                 <div>
-                                    <span>{hasPartialIssueData ? 'Done loaded' : 'Completed'}</span>
-                                    <strong>{completedIssues}</strong>
+                                    <span>{hasPartialIssueData || hasIncompleteStatusData ? 'Done loaded' : 'Completed'}</span>
+                                    <strong>{completedIssues == null ? 'Unavailable' : completedIssues}</strong>
                                 </div>
                                 <div>
-                                    <span>{hasPartialIssueData ? 'Remaining loaded' : 'Remaining'}</span>
-                                    <strong>{remainingIssues}</strong>
+                                    <span>{hasPartialIssueData || hasIncompleteStatusData ? 'Remaining loaded' : 'Remaining'}</span>
+                                    <strong>{remainingIssues == null ? 'Unavailable' : remainingIssues}</strong>
                                 </div>
                             </div>
 
-                            {completion !== null && (
+                            {progress.completion !== null && (
                                 <>
                                     <div className="sprint-progress-heading">
                                         <span>Completion</span>
-                                        <strong>{completion}%</strong>
+                                        <strong>{progress.completion}%</strong>
                                     </div>
-                                    <ProgressBar value={completion} label={`${sprint?.name || 'Active sprint'} issue completion`} />
+                                    <ProgressBar value={progress.completion} label={`${sprint?.name || 'Active sprint'} issue completion`} />
                                 </>
                             )}
                             {hasPartialIssueData && (
                                 <p className="dashboard-sprint-note" role="status">
                                     Counts include loaded pages only. Completion percentage is hidden until Jira issue pagination finishes.
+                                </p>
+                            )}
+                            {hasIncompleteStatusData && (
+                                <p className="dashboard-sprint-note" role="status">
+                                    Jira omitted a status category for one or more visible issues. Completed and remaining counts are unavailable.
                                 </p>
                             )}
                         </>

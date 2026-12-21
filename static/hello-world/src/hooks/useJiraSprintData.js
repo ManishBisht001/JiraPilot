@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+    fetchAllSprintChangelogs,
     fetchAllSprintIssues,
     fetchBoardSprints,
+    fetchJiraStatuses,
     fetchScrumBoards,
     fetchSprintDetails,
     JiraPartialResultError
 } from '../api/jiraClient';
+import { buildSprintBurndown } from '../data/buildSprintBurndown';
+import { buildTeamVelocity } from '../data/buildTeamVelocity';
 
 function getPartialItems(error) {
     return error instanceof JiraPartialResultError ? error.items : [];
@@ -30,6 +34,7 @@ export default function useJiraSprintData(projectKey, enabled, activeSprintOnly 
     const [reloadToken, setReloadToken] = useState(0);
 
     const [sprints, setSprints] = useState([]);
+    const [sprintsBoardId, setSprintsBoardId] = useState('');
     const [sprintListStatus, setSprintListStatus] = useState('idle');
     const [sprintListError, setSprintListError] = useState(null);
     const [selectedSprintId, setSelectedSprintId] = useState('');
@@ -40,6 +45,11 @@ export default function useJiraSprintData(projectKey, enabled, activeSprintOnly 
     const [issuesStatus, setIssuesStatus] = useState('idle');
     const [issuesComplete, setIssuesComplete] = useState(false);
     const [issuesError, setIssuesError] = useState(null);
+    const [burndown, setBurndown] = useState(null);
+    const [burndownStatus, setBurndownStatus] = useState('idle');
+    const [burndownError, setBurndownError] = useState(null);
+    const [teamVelocity, setTeamVelocity] = useState(null);
+    const [teamVelocityStatus, setTeamVelocityStatus] = useState('idle');
 
     useEffect(() => {
         if (!enabled) {
@@ -55,6 +65,9 @@ export default function useJiraSprintData(projectKey, enabled, activeSprintOnly 
         setSprints([]);
         setSprintListStatus('idle');
         setSelectedSprintId('');
+        setBurndown(null);
+        setBurndownStatus('idle');
+        setBurndownError(null);
 
         fetchScrumBoards(projectKey || undefined).then((loadedBoards) => {
             if (!isCurrent) return;
@@ -89,6 +102,7 @@ export default function useJiraSprintData(projectKey, enabled, activeSprintOnly 
     useEffect(() => {
         if (!enabled || !selectedBoard) {
             setSprints([]);
+            setSprintsBoardId('');
             setSprintListStatus('idle');
             setSprintListError(null);
             setSelectedSprintId('');
@@ -98,11 +112,17 @@ export default function useJiraSprintData(projectKey, enabled, activeSprintOnly 
             setIssuesStatus('idle');
             setIssuesComplete(false);
             setIssuesError(null);
+            setBurndown(null);
+            setBurndownStatus('idle');
+            setBurndownError(null);
+            setTeamVelocity(null);
+            setTeamVelocityStatus('idle');
             return undefined;
         }
 
         let isCurrent = true;
         setSprints([]);
+        setSprintsBoardId('');
         setSprintListStatus('loading');
         setSprintListError(null);
         setSelectedSprintId('');
@@ -116,12 +136,14 @@ export default function useJiraSprintData(projectKey, enabled, activeSprintOnly 
         fetchBoardSprints(selectedBoard.id).then((loadedSprints) => {
             if (!isCurrent) return;
             setSprints(loadedSprints);
+            setSprintsBoardId(String(selectedBoard.id));
             setSelectedSprintId(getDefaultSprintId(loadedSprints, activeSprintOnly));
             setSprintListStatus(loadedSprints.length ? 'ready' : 'empty');
         }).catch((error) => {
             if (!isCurrent) return;
             const partialSprints = getPartialItems(error);
             setSprints(partialSprints);
+            setSprintsBoardId(partialSprints.length ? String(selectedBoard.id) : '');
             setSelectedSprintId(getDefaultSprintId(partialSprints, activeSprintOnly));
             setSprintListError(getPartialCause(error));
             setSprintListStatus(partialSprints.length ? 'partial' : 'error');
@@ -143,11 +165,15 @@ export default function useJiraSprintData(projectKey, enabled, activeSprintOnly 
         setIssuesStatus('loading');
         setIssuesComplete(false);
         setIssuesError(null);
+        setBurndown(null);
+        setBurndownStatus(activeSprintOnly ? 'idle' : 'loading');
+        setBurndownError(null);
 
-        Promise.allSettled([
-            fetchSprintDetails(selectedSprintId),
-            fetchAllSprintIssues(selectedSprintId)
-        ]).then(([sprintResult, issuesResult]) => {
+        const loadSelectedSprint = async () => {
+            const [sprintResult, issuesResult] = await Promise.allSettled([
+                fetchSprintDetails(selectedSprintId),
+                fetchAllSprintIssues(selectedSprintId)
+            ]);
             if (!isCurrent) return;
 
             if (sprintResult.status === 'fulfilled') {
@@ -170,12 +196,134 @@ export default function useJiraSprintData(projectKey, enabled, activeSprintOnly 
                 setIssuesError(getPartialCause(error));
                 setIssuesStatus(partialIssues.length ? 'partial' : 'error');
             }
-        });
+
+            if (activeSprintOnly) return;
+
+            if (sprintResult.status !== 'fulfilled') {
+                setBurndownStatus('unavailable');
+                setBurndownError('Sprint dates could not be verified, so a burndown cannot be built.');
+                return;
+            }
+
+            if (issuesResult.status !== 'fulfilled') {
+                const isPartial = issuesResult.reason instanceof JiraPartialResultError;
+                setBurndownStatus(isPartial ? 'partial' : 'error');
+                setBurndownError(isPartial
+                    ? 'The complete visible sprint issue set could not be loaded.'
+                    : getPartialCause(issuesResult.reason)?.message || 'Sprint issues could not be loaded.');
+                return;
+            }
+
+            if (!issuesResult.value.complete) {
+                setBurndownStatus('partial');
+                setBurndownError('Sprint issue pagination did not finish, so the total remaining count cannot be verified.');
+                return;
+            }
+
+            if (!issuesResult.value.issues.length) {
+                setBurndown({ status: 'empty', points: [], issueCount: 0 });
+                setBurndownStatus('empty');
+                return;
+            }
+
+            const [changelogResult, statusesResult] = await Promise.allSettled([
+                fetchAllSprintChangelogs(issuesResult.value.issues),
+                fetchJiraStatuses()
+            ]);
+            if (!isCurrent) return;
+
+            if (changelogResult.status !== 'fulfilled') {
+                setBurndownStatus('error');
+                setBurndownError(getPartialCause(changelogResult.reason)?.message || 'Jira changelog history could not be loaded.');
+                return;
+            }
+            if (!changelogResult.value.complete) {
+                setBurndownStatus('partial');
+                setBurndownError(changelogResult.value.error?.message || 'Jira returned only part of the sprint issue changelog.');
+                return;
+            }
+            if (statusesResult.status !== 'fulfilled') {
+                setBurndownStatus('error');
+                setBurndownError(getPartialCause(statusesResult.reason)?.message || 'Jira status categories could not be loaded.');
+                return;
+            }
+
+            const result = buildSprintBurndown({
+                sprint: sprintResult.value,
+                issues: issuesResult.value.issues,
+                historiesByIssueId: changelogResult.value.historiesByIssueId,
+                statuses: statusesResult.value
+            });
+            setBurndown(result);
+            setBurndownStatus(result.status);
+            setBurndownError(result.status === 'unavailable' ? result.message : null);
+        };
+
+        loadSelectedSprint();
 
         return () => {
             isCurrent = false;
         };
-    }, [enabled, selectedBoard?.id, selectedSprintId]);
+    }, [activeSprintOnly, enabled, selectedBoard?.id, selectedSprintId]);
+
+    useEffect(() => {
+        if (activeSprintOnly
+            || !enabled
+            || !selectedBoard
+            || sprintsBoardId !== String(selectedBoard.id)
+            || !['ready', 'partial', 'empty'].includes(sprintListStatus)) {
+            setTeamVelocity(null);
+            setTeamVelocityStatus('idle');
+            return undefined;
+        }
+
+        let isCurrent = true;
+        const closedSprints = sprints.filter((item) => String(item.state || '').toLowerCase() === 'closed');
+        const sprintListComplete = sprintListStatus === 'ready';
+        setTeamVelocity(null);
+        setTeamVelocityStatus(closedSprints.length ? 'loading' : sprintListComplete ? 'empty' : 'partial');
+
+        async function loadVelocity() {
+            const issueResults = new Map();
+            let nextSprintIndex = 0;
+
+            async function loadNextSprint() {
+                while (nextSprintIndex < closedSprints.length) {
+                    const sprint = closedSprints[nextSprintIndex];
+                    nextSprintIndex += 1;
+                    try {
+                        issueResults.set(String(sprint.id), await fetchAllSprintIssues(sprint.id));
+                    } catch (error) {
+                        issueResults.set(String(sprint.id), {
+                            issues: error instanceof JiraPartialResultError ? error.items : [],
+                            complete: false,
+                            error: error.cause || error
+                        });
+                    }
+                }
+            }
+
+            const workerCount = Math.min(3, closedSprints.length);
+            await Promise.all(Array.from({ length: workerCount }, () => loadNextSprint()));
+            if (!isCurrent) return;
+
+            const model = buildTeamVelocity({ sprints, issueResults, sprintListComplete });
+            setTeamVelocity(model);
+            setTeamVelocityStatus(model.status);
+        }
+
+        if (closedSprints.length) {
+            loadVelocity();
+        } else {
+            const model = buildTeamVelocity({ sprints, sprintListComplete });
+            setTeamVelocity(model);
+            setTeamVelocityStatus(model.status);
+        }
+
+        return () => {
+            isCurrent = false;
+        };
+    }, [activeSprintOnly, enabled, selectedBoard?.id, sprints, sprintsBoardId, sprintListStatus]);
 
     return {
         boards,
@@ -195,6 +343,11 @@ export default function useJiraSprintData(projectKey, enabled, activeSprintOnly 
         issuesStatus,
         issuesComplete,
         issuesError,
+        burndown,
+        burndownStatus,
+        burndownError,
+        teamVelocity,
+        teamVelocityStatus,
         refresh: () => setReloadToken((token) => token + 1)
     };
 }

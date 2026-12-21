@@ -77,13 +77,17 @@ function withTimeout(operation, timeoutMs) {
     });
 }
 
-async function requestJson(path) {
+async function requestJson(path, options = {}) {
     return withTimeout(async () => {
         let response;
 
         try {
             response = await requestJira(path, {
-                headers: { Accept: 'application/json' }
+                ...options,
+                headers: {
+                    Accept: 'application/json',
+                    ...options.headers
+                }
             });
         } catch (error) {
             const detail = typeof error?.message === 'string' && error.message.trim()
@@ -232,7 +236,7 @@ export async function fetchSprintDetails(sprintId) {
     return requestJson(`/rest/agile/1.0/sprint/${encodeURIComponent(sprintId)}`);
 }
 
-const SPRINT_ISSUE_FIELDS = ['project', 'summary', 'status', 'priority', 'issuetype'];
+const SPRINT_ISSUE_FIELDS = ['project', 'summary', 'status', 'priority', 'issuetype', 'created'];
 
 export async function fetchSprintIssuePage({ sprintId, maxResults = ISSUE_PAGE_SIZE, nextPageToken }) {
     const page = await requestJson(buildUrl(
@@ -253,8 +257,31 @@ export async function fetchSprintIssuePage({ sprintId, maxResults = ISSUE_PAGE_S
 
 export async function fetchAllSprintIssues(sprintId) {
     const issues = [];
+    const seenIssueIds = new Set();
+    const seenIssueKeys = new Set();
     const seenTokens = new Set();
+    let complete = true;
     let nextPageToken;
+
+    const appendUniqueIssues = (pageIssues) => {
+        pageIssues.forEach((issue) => {
+            const issueId = issue?.id == null ? null : String(issue.id);
+            const issueKey = typeof issue?.key === 'string' && issue.key ? issue.key : null;
+            if (!issueId && !issueKey) {
+                complete = false;
+                issues.push(issue);
+                return;
+            }
+            if ((issueId && seenIssueIds.has(issueId)) || (issueKey && seenIssueKeys.has(issueKey))) {
+                // Do not let a repeated page row inflate visible sprint counts.
+                complete = false;
+                return;
+            }
+            if (issueId) seenIssueIds.add(issueId);
+            if (issueKey) seenIssueKeys.add(issueKey);
+            issues.push(issue);
+        });
+    };
 
     for (let pageNumber = 0; pageNumber < MAX_PAGE_REQUESTS; pageNumber += 1) {
         let page;
@@ -267,9 +294,9 @@ export async function fetchAllSprintIssues(sprintId) {
             throw error;
         }
 
-        issues.push(...page.issues);
+        appendUniqueIssues(page.issues);
         if (page.isLast === true || !page.nextPageToken) {
-            return { issues, complete: true };
+            return { issues, complete };
         }
 
         if (seenTokens.has(page.nextPageToken)) {
@@ -281,6 +308,92 @@ export async function fetchAllSprintIssues(sprintId) {
     }
 
     return { issues, complete: false };
+}
+
+const CHANGELOG_PAGE_SIZE = 1000;
+const CHANGELOG_ISSUE_BATCH_SIZE = 1000;
+
+export async function fetchAllSprintChangelogs(issues) {
+    const issueIds = issues.map((issue) => issue?.id).filter((id) => id != null).map(String);
+    const historiesByIssueId = {};
+    let error = null;
+
+    if (issueIds.length !== issues.length) {
+        return {
+            historiesByIssueId,
+            complete: false,
+            error: new JiraApiError('Jira returned a sprint issue without an ID, so its changelog could not be requested.', {
+                kind: 'invalid-response'
+            })
+        };
+    }
+
+    for (let batchStart = 0; batchStart < issueIds.length; batchStart += CHANGELOG_ISSUE_BATCH_SIZE) {
+        const issueIdsOrKeys = issueIds.slice(batchStart, batchStart + CHANGELOG_ISSUE_BATCH_SIZE);
+        const seenTokens = new Set();
+        let nextPageToken;
+
+        for (let pageNumber = 0; pageNumber < MAX_PAGE_REQUESTS; pageNumber += 1) {
+            let page;
+            try {
+                page = await requestJson('/rest/api/3/changelog/bulkfetch', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        issueIdsOrKeys,
+                        maxResults: CHANGELOG_PAGE_SIZE,
+                        nextPageToken
+                    })
+                });
+            } catch (requestError) {
+                error = requestError;
+                break;
+            }
+
+            if (!Array.isArray(page.issueChangeLogs)) {
+                error = new JiraApiError('Jira returned an invalid sprint changelog page.', { kind: 'invalid-response' });
+                break;
+            }
+
+            for (const issueLog of page.issueChangeLogs) {
+                if (issueLog?.issueId == null || !Array.isArray(issueLog.changeHistories)) {
+                    error = new JiraApiError('Jira returned an incomplete issue changelog record.', { kind: 'invalid-response' });
+                    break;
+                }
+
+                const issueId = String(issueLog.issueId);
+                historiesByIssueId[issueId] = [
+                    ...(historiesByIssueId[issueId] || []),
+                    ...issueLog.changeHistories
+                ];
+            }
+
+            if (error) break;
+            if (!page.nextPageToken) break;
+            if (seenTokens.has(page.nextPageToken)) {
+                error = new JiraApiError('Jira changelog pagination repeated a page token.', { kind: 'invalid-response' });
+                break;
+            }
+
+            seenTokens.add(page.nextPageToken);
+            nextPageToken = page.nextPageToken;
+            if (pageNumber === MAX_PAGE_REQUESTS - 1) {
+                error = new JiraPartialResultError('The changelog history exceeded the safe pagination limit.', historiesByIssueId);
+            }
+        }
+
+        if (error) break;
+    }
+
+    return { historiesByIssueId, complete: !error, error };
+}
+
+export async function fetchJiraStatuses() {
+    const statuses = await requestJson('/rest/api/3/status');
+    if (!Array.isArray(statuses)) {
+        throw new JiraApiError('Jira returned an invalid status list.', { kind: 'invalid-response' });
+    }
+    return statuses;
 }
 
 export async function fetchIssuePage({ jql, fields, maxResults = ISSUE_PAGE_SIZE, nextPageToken }) {

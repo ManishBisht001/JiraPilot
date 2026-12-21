@@ -8,6 +8,7 @@ import {
 
 const OPEN_ISSUE_FIELDS = ['project', 'summary', 'status', 'priority', 'duedate', 'resolution', 'updated', 'issuelinks'];
 const METRIC_FIELDS = ['project'];
+const COMPLETED_ISSUE_FIELDS = ['project', 'status', 'resolutiondate'];
 const RECENT_ISSUE_FIELDS = ['project', 'summary', 'status', 'priority', 'duedate', 'resolution', 'updated'];
 const BLOCKER_FIELDS = ['project', 'resolution'];
 const ISSUE_PAGE_SIZE = 100;
@@ -118,11 +119,19 @@ function makeEmptyDashboard() {
         issues: [],
         recentNextPageToken: null,
         overdueKeys: new Set(),
+        completionTrend: {
+            status: 'unavailable',
+            points: [],
+            message: 'Completion trend data has not loaded.'
+        },
         metrics: {
+            total: { value: null, complete: false },
             open: { value: null, complete: false },
+            completed: { value: null, complete: false },
             overdue: { value: null, complete: false },
             dueSoon: { value: null, complete: false },
             blocked: { value: null, complete: false, note: '' },
+            unresolvedBlockers: { value: null, complete: false, note: '' },
             stale: { value: null, complete: false }
         }
     };
@@ -186,22 +195,28 @@ export default function useJiraDashboardData(selectedProjectId) {
         setLoadMoreError(null);
         setDashboard(makeEmptyDashboard());
 
+        const totalJql = createJql(selectedProject, selectedProject ? '' : 'project IS NOT EMPTY', 'key ASC');
         const openJql = createJql(selectedProject, 'resolution IS EMPTY', 'key ASC');
+        const completedJql = createJql(selectedProject, 'statusCategory = Done', 'key ASC');
         const overdueJql = createJql(selectedProject, 'resolution IS EMPTY AND duedate < startOfDay()', 'key ASC');
         const dueSoonJql = createJql(selectedProject, 'resolution IS EMPTY AND duedate >= startOfDay() AND duedate <= endOfDay("+7d")', 'key ASC');
         const staleJql = createJql(selectedProject, 'resolution IS EMPTY AND updated < startOfDay("-14d")', 'key ASC');
         const recentJql = createRecentIssuesJql(selectedProject, projects);
 
         async function loadDashboard() {
-            const [openSettled, overdueSettled, dueSoonSettled, staleSettled, recentSettled] = await Promise.allSettled([
+            const [totalSettled, openSettled, completedSettled, overdueSettled, dueSoonSettled, staleSettled, recentSettled] = await Promise.allSettled([
+                fetchAllIssues({ jql: totalJql, fields: METRIC_FIELDS, maxResults: ISSUE_PAGE_SIZE }),
                 fetchAllIssues({ jql: openJql, fields: OPEN_ISSUE_FIELDS, maxResults: ISSUE_PAGE_SIZE }),
+                fetchAllIssues({ jql: completedJql, fields: COMPLETED_ISSUE_FIELDS, maxResults: ISSUE_PAGE_SIZE }),
                 fetchAllIssues({ jql: overdueJql, fields: METRIC_FIELDS, maxResults: ISSUE_PAGE_SIZE }),
                 fetchAllIssues({ jql: dueSoonJql, fields: METRIC_FIELDS, maxResults: ISSUE_PAGE_SIZE }),
                 fetchAllIssues({ jql: staleJql, fields: METRIC_FIELDS, maxResults: ISSUE_PAGE_SIZE }),
                 fetchIssuePage({ jql: recentJql, fields: RECENT_ISSUE_FIELDS, maxResults: RECENT_PAGE_SIZE })
             ]);
 
+            const totalResult = normalizeSearchResult(totalSettled);
             const openResult = normalizeSearchResult(openSettled);
+            const completedResult = normalizeSearchResult(completedSettled);
             const overdueResult = normalizeSearchResult(overdueSettled);
             const dueSoonResult = normalizeSearchResult(dueSoonSettled);
             const staleResult = normalizeSearchResult(staleSettled);
@@ -213,7 +228,9 @@ export default function useJiraDashboardData(selectedProjectId) {
 
             const model = buildDashboardModel({
                 rawProjects: projects,
+                totalResult,
                 openResult,
+                completedResult,
                 overdueResult,
                 dueSoonResult,
                 staleResult,
@@ -223,10 +240,12 @@ export default function useJiraDashboardData(selectedProjectId) {
                 selectedProjectId
             });
 
-            const errors = [openResult.error, overdueResult.error, dueSoonResult.error, staleResult.error, recentError]
+            const errors = [totalResult.error, openResult.error, completedResult.error, overdueResult.error, dueSoonResult.error, staleResult.error, recentError]
                 .filter(Boolean);
             const displayError = errors.find((error) => error.kind === 'timeout') || errors[0] || null;
-            const isPartial = errors.length > 0 || Object.values(model.metrics).some((metric) => !metric.complete);
+            const isPartial = errors.length > 0
+                || Object.values(model.metrics).some((metric) => !metric.complete)
+                || model.completionTrend.status !== 'ready';
             setDashboard(model);
             setDashboardError(displayError);
             setDashboardStatus(isPartial ? 'partial' : 'ready');

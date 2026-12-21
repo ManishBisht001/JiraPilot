@@ -8,6 +8,10 @@ function getProjectKey(issue) {
     return getIssueFields(issue).project?.key || '';
 }
 
+function hasProjectForEveryIssue(issues) {
+    return issues.every((issue) => Boolean(getProjectKey(issue)));
+}
+
 function uniqueIssues(issues = []) {
     const byKey = new Map();
     issues.forEach((issue) => {
@@ -33,27 +37,107 @@ function makeMetric(value, complete, note = '') {
 }
 
 function metricForProject(counts, projectKey, complete) {
-    return makeMetric(counts.get(projectKey) || 0, complete);
+    const count = counts.get(projectKey) || 0;
+    return makeMetric(!complete && count === 0 ? null : count, complete);
 }
 
 function metricSum(issues, complete) {
-    return makeMetric(uniqueIssues(issues).length, complete);
+    const count = uniqueIssues(issues).length;
+    return makeMetric(!complete && count === 0 ? null : count, complete);
+}
+
+function buildCompletionTrend(issues, complete, now = new Date()) {
+    if (!complete) {
+        return {
+            status: 'partial',
+            points: [],
+            message: 'Jira did not return every issue in the current Done status category, so monthly resolution-date totals cannot be verified.'
+        };
+    }
+
+    const unique = uniqueIssues(issues);
+    const completionTimes = unique.map((issue) => Date.parse(getIssueFields(issue).resolutiondate));
+    if (completionTimes.some((timestamp) => !Number.isFinite(timestamp) || timestamp > now.getTime())) {
+        return {
+            status: 'unavailable',
+            points: [],
+            message: 'At least one current Done issue has no valid resolution date, so its monthly resolution-date distribution is unavailable.'
+        };
+    }
+
+    const currentYear = now.getUTCFullYear();
+    const currentMonth = now.getUTCMonth();
+    const points = Array.from({ length: 6 }, (_, index) => {
+        const monthStart = new Date(Date.UTC(currentYear, currentMonth - (5 - index), 1));
+        const year = monthStart.getUTCFullYear();
+        const month = monthStart.getUTCMonth();
+        const key = `${year}-${String(month + 1).padStart(2, '0')}`;
+        const count = completionTimes.filter((timestamp) => {
+            const date = new Date(timestamp);
+            return date.getUTCFullYear() === year && date.getUTCMonth() === month;
+        }).length;
+
+        return {
+            key,
+            label: new Intl.DateTimeFormat(undefined, { month: 'short', year: '2-digit', timeZone: 'UTC' }).format(monthStart),
+            count
+        };
+    });
+
+    return { status: 'ready', points, message: '' };
 }
 
 function getHealth(metrics) {
-    const healthInputs = [metrics.overdue, metrics.dueSoon, metrics.blocked, metrics.stale];
-    const complete = healthInputs.every((metric) => metric.complete);
+    const requiredMetrics = [
+        ['open issues', metrics.open],
+        ['overdue issues', metrics.overdue],
+        ['due-soon issues', metrics.dueSoon],
+        ['stale issues', metrics.stale],
+        ['unresolved blockers', metrics.unresolvedBlockers]
+    ];
+    const incomplete = requiredMetrics
+        .filter(([, metric]) => !metric?.complete || metric.value == null)
+        .map(([label]) => label);
 
-    if (!complete) {
-        return { label: 'Incomplete data', tone: 'attention', complete: false };
+    if (incomplete.length) {
+        return {
+            label: 'Data incomplete',
+            tone: 'incomplete',
+            complete: false,
+            reason: `Could not verify: ${incomplete.join(', ')}.`
+        };
     }
+
+    const reasons = [];
+    // These are categorical signal rules, not a weighted health score.
     if (metrics.overdue.value > 0) {
-        return { label: 'At risk', tone: 'risk', complete: true };
+        reasons.push(`${metrics.overdue.value} overdue unresolved ${metrics.overdue.value === 1 ? 'issue' : 'issues'}`);
     }
-    if (metrics.dueSoon.value > 0 || metrics.blocked.value > 0 || metrics.stale.value > 0) {
-        return { label: 'Needs attention', tone: 'attention', complete: true };
+    if (metrics.dueSoon.value > 0) {
+        reasons.push(`${metrics.dueSoon.value} unresolved ${metrics.dueSoon.value === 1 ? 'issue is' : 'issues are'} due within seven days`);
     }
-    return { label: 'No current alerts', tone: 'healthy', complete: true };
+    if (metrics.stale.value > 0) {
+        reasons.push(`${metrics.stale.value} stale unresolved ${metrics.stale.value === 1 ? 'issue' : 'issues'}`);
+    }
+    if (metrics.unresolvedBlockers.value > 0) {
+        const blockedCount = metrics.blocked.value;
+        reasons.push(`${metrics.unresolvedBlockers.value} unresolved ${metrics.unresolvedBlockers.value === 1 ? 'blocker affects' : 'blockers affect'} ${blockedCount} visible open ${blockedCount === 1 ? 'issue' : 'issues'}`);
+    }
+
+    if (metrics.overdue.value > 0) {
+        return { label: 'At risk', tone: 'risk', complete: true, reason: reasons.join('; ') };
+    }
+    if (reasons.length) {
+        return { label: 'Needs attention', tone: 'attention', complete: true, reason: reasons.join('; ') };
+    }
+    return {
+        label: 'No current alerts',
+        tone: 'healthy',
+        complete: true,
+        reason: metrics.open.value > 0
+            ? `No overdue, due-soon, stale, or unresolved blocker signals; ${metrics.open.value} unresolved ${metrics.open.value === 1 ? 'issue remains' : 'issues remain'}.`
+            : 'All checked issue and blocker signals are zero.'
+    };
 }
 
 export function normalizeProject(project) {
@@ -111,44 +195,81 @@ export function normalizeIssue(issue, overdueKeys = new Set()) {
 }
 
 export function collectBlockingReferences(issues = []) {
-    const references = [];
+    const referencesByPair = new Map();
     let complete = true;
+    const unique = uniqueIssues(issues);
+    if (unique.length !== issues.length) complete = false;
 
-    uniqueIssues(issues).forEach((issue) => {
+    unique.forEach((issue) => {
         const fields = getIssueFields(issue);
+        const projectKey = getProjectKey(issue);
+        if (!issue?.key || !projectKey || !Object.prototype.hasOwnProperty.call(fields, 'resolution') || fields.resolution != null) {
+            complete = false;
+            return;
+        }
         if (!Array.isArray(fields.issuelinks)) {
             complete = false;
             return;
         }
 
         fields.issuelinks.forEach((link) => {
-            const inwardDescription = String(link.type?.inward || '').toLowerCase();
-            const outwardDescription = String(link.type?.outward || '').toLowerCase();
-            let blockerKey = null;
-
-            if (/\bblocked by\b/.test(inwardDescription)) {
-                blockerKey = link.inwardIssue?.key || null;
-            } else if (/\bblocked by\b/.test(outwardDescription)) {
-                blockerKey = link.outwardIssue?.key || null;
-            } else {
-                return;
-            }
-
-            if (!blockerKey) {
+            if (!link?.type || (Boolean(link.inwardIssue) && Boolean(link.outwardIssue))) {
                 complete = false;
                 return;
             }
+            const inwardDescription = String(link.type?.inward || '').toLowerCase();
+            const outwardDescription = String(link.type?.outward || '').toLowerCase();
+            const linkName = String(link.type?.name || '').toLowerCase();
+            const hasBlockingDescription = /\bblocks?\b|\bblocked by\b/.test(`${inwardDescription} ${outwardDescription} ${linkName}`);
 
-            references.push({ issueKey: issue.key, projectKey: getProjectKey(issue), blockerKey });
+            if (link.inwardIssue) {
+                if (/\bblocked by\b/.test(inwardDescription)) {
+                    if (!link.inwardIssue.key) {
+                        complete = false;
+                        return;
+                    }
+                    const pairKey = `${issue.key}:${link.inwardIssue.key}`;
+                    referencesByPair.set(pairKey, {
+                        issueKey: issue.key,
+                        projectKey,
+                        blockerKey: link.inwardIssue.key
+                    });
+                } else if (!/\bblocks?\b/.test(inwardDescription) && hasBlockingDescription) {
+                    complete = false;
+                }
+                return;
+            }
+
+            if (link.outwardIssue) {
+                if (/\bblocked by\b/.test(outwardDescription)) {
+                    if (!link.outwardIssue.key) {
+                        complete = false;
+                    } else {
+                        const pairKey = `${issue.key}:${link.outwardIssue.key}`;
+                        referencesByPair.set(pairKey, {
+                            issueKey: issue.key,
+                            projectKey,
+                            blockerKey: link.outwardIssue.key
+                        });
+                    }
+                } else if (!/\bblocks?\b/.test(outwardDescription) && hasBlockingDescription) {
+                    complete = false;
+                }
+                return;
+            }
+
+            if (hasBlockingDescription) complete = false;
         });
     });
 
-    return { references, complete };
+    return { references: [...referencesByPair.values()], complete };
 }
 
 export function buildDashboardModel({
     rawProjects,
+    totalResult,
     openResult,
+    completedResult,
     overdueResult,
     dueSoonResult,
     staleResult,
@@ -158,14 +279,22 @@ export function buildDashboardModel({
     selectedProjectId = 'all'
 }) {
     const projects = rawProjects.map(normalizeProject);
+    const totalIssues = uniqueIssues(totalResult.issues);
     const openIssues = uniqueIssues(openResult.issues);
+    const completedIssues = uniqueIssues(completedResult.issues);
     const overdueIssues = uniqueIssues(overdueResult.issues);
     const dueSoonIssues = uniqueIssues(dueSoonResult.issues);
     const staleIssues = uniqueIssues(staleResult.issues);
     const overdueKeys = new Set(overdueIssues.map((issue) => issue.key));
+    const openProjectsComplete = openResult.complete && hasProjectForEveryIssue(openIssues);
+    const overdueProjectsComplete = overdueResult.complete && hasProjectForEveryIssue(overdueIssues);
+    const dueSoonProjectsComplete = dueSoonResult.complete && hasProjectForEveryIssue(dueSoonIssues);
+    const staleProjectsComplete = staleResult.complete && hasProjectForEveryIssue(staleIssues);
 
     const blockingReferences = collectBlockingReferences(openIssues);
     const blockedIssueKeys = new Set();
+    const unresolvedBlockerKeys = new Set();
+    const unresolvedBlockersByProject = new Map();
     let blockedComplete = openResult.complete && blockingReferences.complete && blockerLookupComplete;
 
     blockingReferences.references.forEach((reference) => {
@@ -176,6 +305,10 @@ export function buildDashboardModel({
 
         if (blockerResolutionByKey.get(reference.blockerKey) === true) {
             blockedIssueKeys.add(reference.issueKey);
+            unresolvedBlockerKeys.add(reference.blockerKey);
+            const projectBlockers = unresolvedBlockersByProject.get(reference.projectKey) || new Set();
+            projectBlockers.add(reference.blockerKey);
+            unresolvedBlockersByProject.set(reference.projectKey, projectBlockers);
         }
     });
 
@@ -183,6 +316,9 @@ export function buildDashboardModel({
     const overdueByProject = countIssuesByProject(overdueIssues);
     const dueSoonByProject = countIssuesByProject(dueSoonIssues);
     const staleByProject = countIssuesByProject(staleIssues);
+    const unresolvedBlockerCountByProject = new Map(
+        [...unresolvedBlockersByProject.entries()].map(([projectKey, blockerKeys]) => [projectKey, blockerKeys.size])
+    );
     const blockedByProject = new Map();
     blockedIssueKeys.forEach((issueKey) => {
         const issue = openIssues.find((item) => item.key === issueKey);
@@ -196,11 +332,12 @@ export function buildDashboardModel({
         .filter((project) => selectedProjectId === 'all' || project.id === selectedProjectId)
         .map((project) => {
             const metrics = {
-                open: metricForProject(openByProject, project.key, openResult.complete),
-                overdue: metricForProject(overdueByProject, project.key, overdueResult.complete),
-                dueSoon: metricForProject(dueSoonByProject, project.key, dueSoonResult.complete),
+                open: metricForProject(openByProject, project.key, openProjectsComplete),
+                overdue: metricForProject(overdueByProject, project.key, overdueProjectsComplete),
+                dueSoon: metricForProject(dueSoonByProject, project.key, dueSoonProjectsComplete),
                 blocked: metricForProject(blockedByProject, project.key, blockedComplete),
-                stale: metricForProject(staleByProject, project.key, staleResult.complete)
+                unresolvedBlockers: metricForProject(unresolvedBlockerCountByProject, project.key, blockedComplete),
+                stale: metricForProject(staleByProject, project.key, staleProjectsComplete)
             };
             return { ...project, metrics, health: getHealth(metrics) };
         });
@@ -215,11 +352,15 @@ export function buildDashboardModel({
         issues: recentIssues,
         recentNextPageToken: recentPage && recentPage.isLast !== true ? recentPage.nextPageToken || null : null,
         overdueKeys,
+        completionTrend: buildCompletionTrend(completedIssues, completedResult.complete),
         metrics: {
+            total: metricSum(totalIssues, totalResult.complete),
             open: metricSum(openIssues, openResult.complete),
+            completed: metricSum(completedIssues, completedResult.complete),
             overdue: metricSum(overdueIssues, overdueResult.complete),
             dueSoon: metricSum(dueSoonIssues, dueSoonResult.complete),
-            blocked: makeMetric(blockedIssueKeys.size, blockedComplete, blockedComplete ? '' : 'Some blocking links could not be verified.'),
+            blocked: makeMetric(!blockedComplete && blockedIssueKeys.size === 0 ? null : blockedIssueKeys.size, blockedComplete, blockedComplete ? '' : 'Some blocking links could not be verified.'),
+            unresolvedBlockers: makeMetric(!blockedComplete && unresolvedBlockerKeys.size === 0 ? null : unresolvedBlockerKeys.size, blockedComplete, blockedComplete ? '' : 'Some linked blocker resolutions could not be verified.'),
             stale: metricSum(staleIssues, staleResult.complete)
         }
     };

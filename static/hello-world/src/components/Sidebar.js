@@ -60,10 +60,9 @@ function Sidebar({ activePage, isMobileOpen, onClose, onNavigate }) {
             <div className="workspace-card">
                 <div className="workspace-card__icon"><Icon name="projects" size={17} /></div>
                 <div className="workspace-card__copy">
-                    <span className="workspace-card__title">Current Jira site</span>
-                    <span className="workspace-card__subtitle">Read-only project data</span>
+                    <span className="workspace-card__title">Jira integration</span>
+                    <span className="workspace-card__subtitle">Read-only, current account</span>
                 </div>
-                <span className="workspace-card__status workspace-card__status--connected" aria-label="Connected to Jira" />
             </div>
 
             <div className="profile-row">

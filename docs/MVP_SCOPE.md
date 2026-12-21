@@ -1,76 +1,63 @@
-# JiraPilot MVP Scope
+# JiraPilot Product Scope and Metric Definitions
 
 ## Purpose
 
-JiraPilot is a Jira global dashboard for reviewing project health and delivery signals. The MVP combines live Jira project and issue data with deterministic analytics, sprint insights where available, and optional Rovo-assisted summaries and recommendations.
+JiraPilot is a read-only Jira global page for project health, issue analytics, and board-specific sprint delivery signals. Phase 3 Milestones 1–6 are implemented. The React Custom UI reads Jira data as the current user and presents verified metrics with explicit partial and unavailable states.
 
 ## Architecture and access model
 
-- The app remains an Atlassian Forge **Custom UI with React**. It is not being migrated to UI Kit.
-- The existing `jira:globalPage` module serves the React frontend from `static/hello-world/build`.
-- The frontend uses Forge Bridge `requestJira` for Jira reads. Requests run as the current user, so project permissions and issue-level security continue to apply.
-- Backend resolvers are reserved for backend-only work. No `asApp()` Jira access is required for the read-only MVP.
-- Add only the Jira scopes required by the selected REST operations. Add Jira Software sprint read scopes only when sprint endpoints are implemented.
+- The app is an Atlassian Forge Jira **Custom UI with React**.
+- `jira:globalPage` serves the built frontend from `static/hello-world/build`.
+- The frontend uses Forge Bridge `requestJira`; Jira permissions and issue-level security apply.
+- The existing backend resolver is not called by the frontend and does not access Jira.
+- The app does not use app-level Jira access, storage, external analytics, or write operations.
+- Declared scopes are limited to reads for Jira work, projects, JQL, boards, sprint data, and issue details.
 
-## MVP features
+## Implemented features
 
-1. **Project selection:** List projects visible to the current user and let that user select one or more projects.
-2. **Portfolio overview:** Show issue counts and explainable project signals for the selected projects.
-3. **Overdue work:** Show unresolved issues whose due date has passed.
-4. **Sprint insights:** For accessible Scrum boards, show active sprint details and visible issue progress. Projects without an active sprint or board show a clear unavailable or not-applicable state.
-5. **Rovo project advice:** Let a user open a Rovo conversation with compact context from the selected project, its metrics, and a limited set of relevant issue references. Rovo can summarize risks and suggest next steps in its sidebar.
-6. **Usable states:** Provide loading, empty, permission, API error, and Rovo-unavailable states. Keep non-AI analytics available when Rovo is disabled.
+1. **Dashboard:** Visible project health, open work, overdue and due-soon issues, verified blockers, recent issues, and active sprint progress.
+2. **Project analytics:** Total, open, current Done, overdue, and due-soon issue counts in the selected project scope.
+3. **Project health:** Open, overdue, due-soon, stale, unresolved blocker, and affected open issue counts with transparent reasons.
+4. **Scrum boards and sprints:** Board and sprint selection, active sprint issue lists and progress, closed-sprint team velocity, and a Jira-history-based burndown when it can be verified.
+5. **Partial-data handling:** Incomplete pagination, missing required fields, inaccessible linked issues, and API failures are represented as partial, unavailable, or error states rather than fabricated zeros.
+
+The AI Assistant and Reports pages are previews. Rovo and other AI services are not connected, no AI recommendations are generated, and no Jira data is sent to an AI service.
 
 ## Metric definitions
 
-These are the MVP defaults. They should be kept visible in the UI or help text so the results are interpretable.
-
-| Metric | MVP definition |
+| Metric | Definition |
 |---|---|
-| Unresolved issue | An issue whose Jira `resolution` is empty. This is the basis for open-work metrics. |
-| Overdue | An unresolved issue with a due date earlier than the current calendar date in the user's Jira timezone. Issues due today are not overdue. |
-| Due soon | An unresolved issue due today through the next seven calendar days, inclusive. |
-| Blocked | An unresolved issue with an explicit Jira issue link indicating that it is blocked by another unresolved issue. Do not infer blockage from status text alone. Show “not available” when blocker link data is unavailable. |
-| Stale | An unresolved issue whose `updated` date is more than 14 calendar days old. This is an attention signal, not proof that work is inactive. |
-| Active sprint progress | Count of visible issues in the active sprint whose status category is Done divided by the total visible issues in that sprint. This is issue-count progress, not story-point progress. |
-| Project health | A signal summary, not a forecast: “At risk” when at least one overdue unresolved issue exists; “Needs attention” when there is no overdue issue but at least one due-soon, blocked, or stale issue exists; otherwise “No current alerts.” |
+| Total issues | Issues visible to the current user in the selected project scope. |
+| Open issue | An issue whose Jira `resolution` is empty. |
+| Completed issue | An issue currently in the Jira Done status category. This is not an all-time completion count. |
+| Overdue | An unresolved issue with a due date before today in Jira's JQL date context. Issues due today are not overdue. |
+| Due soon | An unresolved issue due today through seven days from today, inclusive. |
+| Stale | An unresolved issue whose `updated` timestamp is earlier than `startOfDay("-14d")`. It is an attention signal, not proof that work is inactive. |
+| Blocked issue | A visible open issue with an explicit Jira link direction describing it as blocked by another issue, where the linked issue is visible and has an empty resolution. Status text is not used to infer a blocker. |
+| Unresolved blocker | A distinct visible linked issue with an empty resolution that blocks at least one visible open issue. In project health, it is attributed to each affected issue's project; affected issue counts are deduplicated by issue key. |
+| Project health | “At risk” when at least one overdue unresolved issue exists. “Needs attention” when no overdue issue exists but a due-soon issue, stale issue, or verified unresolved blocker exists. “No current alerts” requires complete checks with zero of those signals. Any missing required data yields “Data incomplete.” This is a categorical summary, not a score or forecast. |
+| Active sprint progress | Visible issues in the selected active sprint currently in Jira's Done status category divided by all visible issues in that sprint. It is issue-count progress, not story-point progress. Missing status categories or incomplete pagination suppress the percentage. |
+| Closed sprint count | Visible issues in a closed sprint currently in Jira's Done status category. Counts require complete issue pagination and valid visible issue status data. |
+| Team velocity | Arithmetic mean of the completed visible issue counts from up to the six most recent fully verifiable closed sprints on the selected Scrum board. Active and future sprints are excluded. |
+| Sprint burndown | Remaining visible sprint issues reconstructed from issue creation, sprint membership, and status changelog history. The chart is unavailable when required history or status categories cannot be verified. |
+| Resolution-date distribution | Issues currently in the Done status category grouped by Jira resolution month over the last six calendar months. Reopened issues are excluded, so this is not a complete historical completion trend. |
 
-If required fields are missing, the UI must show that a metric is unavailable rather than treating missing information as zero. Percentages should identify their denominator and reflect only issues visible to the current user.
+Incomplete positive counts are lower bounds. If an incomplete query has no verified items, the value is unavailable rather than zero. Missing project, status, date, resolution, relationship, or history data must not be treated as a zero or a confirmed healthy signal.
 
 ## Read-only behavior
 
-- MVP Jira calls use read operations only.
+- Jira API calls use read operations only.
 - The app does not create, edit, transition, assign, comment on, or delete Jira issues.
-- Rovo recommendations are suggestions. No Jira write action or automatic follow-up is included.
-- The app does not add scheduled triggers, background polling, or issue-data snapshots in the MVP.
-- User-supplied or Jira-sourced text is untrusted input. Do not build a tool that executes instructions embedded in issue text.
+- There are no Jira write scopes, external services, background polling, or issue-data snapshots.
+- Jira text is displayed as untrusted content; issue text is not executed as instructions.
 
-## Rovo AI approach
+## Limitations
 
-- Use the Forge Bridge Rovo API to check whether Rovo is enabled and open the JiraPilot Forge Rovo agent with a contextual prompt.
-- Pass a compact, bounded summary: selected project identifiers, metric totals, and a small set of issue keys and summaries that support the risks. Do not include comments, full descriptions, or unrelated personal data by default.
-- Ask Rovo to separate observations from recommendations and cite Jira issue keys for evidence.
-- The Bridge API opens the Rovo sidebar and does not return the agent response to the Custom UI. Therefore, the MVP's dashboard summary is deterministic, while AI-generated narrative appears in Rovo chat.
-- Rovo usage consumes the customer's organization-level Rovo credit pool. If inline AI text in the dashboard is later required, evaluate Forge LLM separately; that adds a paid token service and manifest change.
-
-## Limitations and handling
-
-- **Permissions:** The project list and issue set are limited to what the current user can browse. Issue-level security may make the returned issue set incomplete from a project-wide perspective.
-- **API pagination and rate limits:** Project and issue searches must handle pagination. Handle `401`, `403`, `429`, transient failures, and partial results without presenting them as complete data.
-- **Search freshness:** Jira search results may not reflect very recent updates immediately. Display a refresh time and avoid claiming real-time consistency.
-- **Workflow variation:** Status names and resolution practices differ by project. Use Jira status categories and resolution fields for core definitions; do not equate status labels across projects without configuration.
-- **Due dates:** Many issues have no due date. They do not count as overdue or due soon, and missing dates must not be interpreted as on-time delivery.
-- **Sprints:** Sprint metrics require Jira Software board and sprint data visible to the user. Kanban projects and projects without accessible boards have no sprint progress metric.
-- **Historical trends:** Velocity, scope change, and trend comparisons need historical snapshots. They are out of MVP scope.
-- **AI quality:** Rovo may produce incomplete or incorrect recommendations. Keep deterministic metrics visible and make recommendations traceable to source issue keys.
-- **AI availability:** Rovo may be disabled or unavailable for a tenant. The dashboard must remain useful without it.
-- **Privacy:** Do not log full Jira responses or AI prompts. Make the Rovo data handoff understandable to users.
-
-## Deferred features
-
-- Inline LLM summaries in the dashboard.
-- Historical snapshots, velocity, and scope-change trends.
-- Scheduled or event-driven reporting.
-- Jira issue creation, updates, workflow transitions, or automated actions.
-- Configurable health scoring and custom workflow mappings.
-- Persistent report history or broad issue-data caching.
+- Counts are limited to projects and issues the current user can browse. Issue security can make visible project totals lower than the site's total.
+- Jira search freshness, pagination limits, rate limiting, and request failures can produce partial results.
+- Workflow status categories and resolution practices vary between projects. Core completion checks use Jira status categories and resolution data, not status names.
+- Due-date ranges are evaluated by Jira JQL and its date context. Issues without due dates are not counted as overdue or due soon.
+- Sprint data requires accessible Jira Software boards, sprint data, and issue history. Visible issue counts are not story points.
+- The project resolution-date distribution cannot include currently reopened issues without complete project history.
+- The Team Velocity view loads each closed sprint's visible issue pages on the selected board, with limited parallel requests; large boards can take longer or encounter Jira rate limits.
+- AI summaries, AI recommendations, Rovo integration, saved reports, and weekly reporting remain future work.

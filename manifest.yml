@@ -1,0 +1,27 @@
+modules:
+  jira:globalPage:
+    - key: jirapilot-hello-world-page
+      resource: main
+      resolver:
+        function: resolver
+      title: jirapilot
+  function:
+    - key: resolver
+      handler: index.handler
+resources:
+  - key: main
+    path: static/hello-world/build
+permissions:
+  scopes:
+    - read:jira-work
+    - read:board-scope:jira-software
+    - read:project:jira
+    - read:sprint:jira-software
+    - read:issue-details:jira
+    - read:jql:jira
+app:
+  runtime:
+    name: nodejs26.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/25be9e85-e4ad-460f-908f-68860ee11918

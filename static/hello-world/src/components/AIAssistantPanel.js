@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import Icon from './Icon';
 
 const suggestedPrompts = [
@@ -8,8 +8,6 @@ const suggestedPrompts = [
 ];
 
 function AIAssistantPanel({ compact = false, projectName = 'your projects' }) {
-    const [selectedPrompt, setSelectedPrompt] = useState(null);
-
     return (
         <section className={`panel ai-panel${compact ? ' ai-panel--compact' : ''}`}>
             <div className="ai-panel__topline">
@@ -26,33 +24,20 @@ function AIAssistantPanel({ compact = false, projectName = 'your projects' }) {
             <div className="ai-preview-card">
                 <div className="ai-preview-card__avatar"><Icon name="sparkles" size={17} /></div>
                 <div>
-                    <span className="ai-preview-card__label">ROVO NOT CONNECTED</span>
-                    <p>AI recommendations for {projectName} will be available after the planned Rovo integration in Phase 4.</p>
+                    <span className="ai-preview-card__label">ROVO IS NOT CONNECTED</span>
+                    <p>This preview does not generate responses. A future Rovo integration is planned to help summarize {projectName}, surface delivery risks, and prepare updates.</p>
                 </div>
             </div>
 
             <div className="ai-prompt-heading">
-                <span>Try asking</span>
-                <span className="ai-prompt-heading__future">Rovo connection planned</span>
+                <span>Example future prompts</span>
+                <span className="ai-prompt-heading__future">Not interactive</span>
             </div>
-            <div className="prompt-list">
+            <ul className="prompt-list" aria-label="Examples of possible future prompts">
                 {suggestedPrompts.map((prompt) => (
-                    <button
-                        type="button"
-                        className={`prompt-chip${selectedPrompt === prompt ? ' prompt-chip--selected' : ''}`}
-                        key={prompt}
-                        onClick={() => setSelectedPrompt(prompt)}
-                    >
-                        {prompt}<Icon name="arrow" size={13} />
-                    </button>
+                    <li className="prompt-chip" key={prompt}>{prompt}</li>
                 ))}
-            </div>
-
-            {selectedPrompt && (
-                <p className="ai-feedback" role="status">
-                    “{selectedPrompt}” is ready for the planned Rovo integration. No AI service is connected in this preview.
-                </p>
-            )}
+            </ul>
 
             {!compact && (
                 <div className="ai-disclosure">

@@ -18,11 +18,16 @@ export class JiraApiError extends Error {
 }
 
 export class JiraPartialResultError extends Error {
-    constructor(message, items, cause) {
+    constructor(message, items, cause = null, reason = null) {
         super(message);
         this.name = 'JiraPartialResultError';
         this.items = items;
         this.cause = cause;
+        this.reason = reason || {
+            code: 'partial-result',
+            kind: 'incomplete-data',
+            message
+        };
     }
 }
 
@@ -422,24 +427,61 @@ export async function fetchAllIssues({ jql, fields, maxResults = ISSUE_PAGE_SIZE
             page = await fetchIssuePage({ jql, fields, maxResults, nextPageToken });
         } catch (error) {
             if (issues.length) {
-                throw new JiraPartialResultError('Jira returned only part of the matching issue set.', issues, error);
+                throw new JiraPartialResultError(
+                    'Jira returned only part of the matching issue set.',
+                    issues,
+                    error,
+                    {
+                        code: 'pagination-page-request-failed',
+                        kind: error?.kind || 'api',
+                        status: error?.status ?? null,
+                        message: 'Jira failed while loading a later issue page.'
+                    }
+                );
             }
             throw error;
         }
 
         issues.push(...page.issues);
         if (page.isLast === true) {
-            return { issues, complete: true };
+            return { issues, complete: true, reason: null };
         }
 
         const followingToken = page.nextPageToken;
-        if (!followingToken || seenTokens.has(followingToken)) {
-            return { issues, complete: false };
+        if (!followingToken) {
+            return {
+                issues,
+                complete: false,
+                reason: {
+                    code: 'pagination-missing-token',
+                    kind: 'pagination',
+                    message: 'Jira did not confirm the final issue page or provide a continuation token.'
+                }
+            };
+        }
+        if (seenTokens.has(followingToken)) {
+            return {
+                issues,
+                complete: false,
+                reason: {
+                    code: 'pagination-repeated-token',
+                    kind: 'pagination',
+                    message: 'Jira repeated an issue page token before confirming the final page.'
+                }
+            };
         }
 
         seenTokens.add(followingToken);
         nextPageToken = followingToken;
     }
 
-    return { issues, complete: false };
+    return {
+        issues,
+        complete: false,
+        reason: {
+            code: 'pagination-page-limit',
+            kind: 'pagination',
+            message: `Jira issue pagination exceeded the safe limit of ${MAX_PAGE_REQUESTS} pages.`
+        }
+    };
 }

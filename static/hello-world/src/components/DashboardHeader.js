@@ -1,12 +1,19 @@
 import React from 'react';
 import Icon from './Icon';
 
-function DashboardHeader({ activePage, projectId, projects, onProjectChange, onMenuToggle, lastRefreshed, isLoading, onRefresh }) {
+function DashboardHeader({ activePage, projectId, projects, onProjectChange, onMenuToggle, isMobileMenuOpen, lastRefreshed, isLoading, onRefresh }) {
     const pageName = activePage === 'assistant' ? 'AI Assistant' : activePage.charAt(0).toUpperCase() + activePage.slice(1);
 
     return (
         <header className="dashboard-header">
-            <button className="icon-button mobile-menu-button" type="button" onClick={onMenuToggle} aria-label="Open navigation menu">
+            <button
+                className="icon-button mobile-menu-button"
+                type="button"
+                onClick={onMenuToggle}
+                aria-label={isMobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                aria-expanded={isMobileMenuOpen}
+                aria-controls="jirapilot-sidebar"
+            >
                 <Icon name="menu" size={21} />
             </button>
             <div className="header-title-group">

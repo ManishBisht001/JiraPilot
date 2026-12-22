@@ -196,25 +196,44 @@ export function normalizeIssue(issue, overdueKeys = new Set()) {
 
 export function collectBlockingReferences(issues = []) {
     const referencesByPair = new Map();
-    let complete = true;
+    const reasons = [];
+    const addReason = (code, message) => {
+        if (!reasons.some((reason) => reason.code === code)) {
+            reasons.push({ code, kind: 'blocker-validation', message });
+        }
+    };
     const unique = uniqueIssues(issues);
-    if (unique.length !== issues.length) complete = false;
+    if (unique.length !== issues.length) {
+        addReason('duplicate-open-issues', 'Jira returned duplicate open issue rows, so blocker verification is incomplete.');
+    }
 
     unique.forEach((issue) => {
         const fields = getIssueFields(issue);
         const projectKey = getProjectKey(issue);
-        if (!issue?.key || !projectKey || !Object.prototype.hasOwnProperty.call(fields, 'resolution') || fields.resolution != null) {
-            complete = false;
+        if (!issue?.key) {
+            addReason('open-issue-key-missing', 'Jira omitted an issue key from an open issue row.');
+            return;
+        }
+        if (!projectKey) {
+            addReason('open-issue-project-missing', 'Jira omitted the project key for an open issue.');
+            return;
+        }
+        if (!Object.prototype.hasOwnProperty.call(fields, 'resolution')) {
+            addReason('open-issue-resolution-missing', 'Jira omitted resolution data for an open issue.');
+            return;
+        }
+        if (fields.resolution != null) {
+            addReason('open-issue-resolution-conflict', 'An issue returned by the unresolved query has a resolution, so its blocker state cannot be verified.');
             return;
         }
         if (!Array.isArray(fields.issuelinks)) {
-            complete = false;
+            addReason('open-issue-links-missing', 'Jira omitted issue-link data for an open issue.');
             return;
         }
 
         fields.issuelinks.forEach((link) => {
             if (!link?.type || (Boolean(link.inwardIssue) && Boolean(link.outwardIssue))) {
-                complete = false;
+                addReason('issue-link-invalid', 'Jira returned an issue link with missing or conflicting relationship details.');
                 return;
             }
             const inwardDescription = String(link.type?.inward || '').toLowerCase();
@@ -225,7 +244,7 @@ export function collectBlockingReferences(issues = []) {
             if (link.inwardIssue) {
                 if (/\bblocked by\b/.test(inwardDescription)) {
                     if (!link.inwardIssue.key) {
-                        complete = false;
+                        addReason('linked-blocker-key-missing', 'Jira omitted the key for a linked blocking issue.');
                         return;
                     }
                     const pairKey = `${issue.key}:${link.inwardIssue.key}`;
@@ -235,7 +254,7 @@ export function collectBlockingReferences(issues = []) {
                         blockerKey: link.inwardIssue.key
                     });
                 } else if (!/\bblocks?\b/.test(inwardDescription) && hasBlockingDescription) {
-                    complete = false;
+                    addReason('blocking-direction-unverified', 'Jira returned a blocking link whose direction could not be verified.');
                 }
                 return;
             }
@@ -243,7 +262,7 @@ export function collectBlockingReferences(issues = []) {
             if (link.outwardIssue) {
                 if (/\bblocked by\b/.test(outwardDescription)) {
                     if (!link.outwardIssue.key) {
-                        complete = false;
+                        addReason('linked-blocker-key-missing', 'Jira omitted the key for a linked blocking issue.');
                     } else {
                         const pairKey = `${issue.key}:${link.outwardIssue.key}`;
                         referencesByPair.set(pairKey, {
@@ -253,16 +272,26 @@ export function collectBlockingReferences(issues = []) {
                         });
                     }
                 } else if (!/\bblocks?\b/.test(outwardDescription) && hasBlockingDescription) {
-                    complete = false;
+                    addReason('blocking-direction-unverified', 'Jira returned a blocking link whose direction could not be verified.');
                 }
                 return;
             }
 
-            if (hasBlockingDescription) complete = false;
+            if (hasBlockingDescription) {
+                addReason('blocking-issue-missing', 'Jira returned a blocking relationship without a linked issue.');
+            }
         });
     });
 
-    return { references: [...referencesByPair.values()], complete };
+    return {
+        references: [...referencesByPair.values()],
+        complete: reasons.length === 0,
+        reasons
+    };
+}
+
+export function hasIncompleteDashboardData(model, diagnostics = []) {
+    return diagnostics.length > 0 || Object.values(model.metrics).some((metric) => !metric.complete);
 }
 
 export function buildDashboardModel({

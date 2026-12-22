@@ -16,7 +16,14 @@ import useJiraDashboardData from './hooks/useJiraDashboardData';
 import useJiraSprintData from './hooks/useJiraSprintData';
 
 function getErrorMessage(error) {
-    return error?.message || 'Jira data could not be loaded. Try again.';
+    if (error?.status === 401) return 'Jira could not authenticate your session. Refresh Jira and try again.';
+    if (error?.status === 403) return 'Jira denied access to some data. Check your Jira project and issue permissions.';
+    if (error?.status === 404) return 'Jira could not find the requested data, or your account cannot view it.';
+    if (error?.status === 429) return 'Jira is temporarily rate limiting requests. Wait a moment and retry.';
+    if (error?.kind === 'timeout') return 'Jira did not respond in time. Check your connection and retry.';
+    if (error?.kind === 'network') return 'The Jira connection failed. Check your connection and retry.';
+    if (error?.kind === 'invalid-response') return 'Jira returned a response the app could not read. Retry the request.';
+    return 'Jira data could not be loaded. Try again.';
 }
 
 function getErrorTitle(error, fallback) {
@@ -24,7 +31,21 @@ function getErrorTitle(error, fallback) {
 }
 
 function getPartialDataMessage(error) {
-    return error?.message || 'Some pages or linked issue details could not be verified. Counts are marked as incomplete where needed.';
+    const diagnosticMessages = error?.diagnostics
+        ?.map((diagnostic) => diagnostic?.message)
+        .filter((message) => typeof message === 'string' && message.length > 0);
+    if (diagnosticMessages?.length) {
+        return diagnosticMessages.join(' ');
+    }
+
+    if (error?.status === 401) return 'Jira could not authenticate a required data request (HTTP 401).';
+    if (error?.status === 403) return 'Jira denied access to a required data request (HTTP 403).';
+    if (error?.status === 404) return 'Jira could not find or allow access to required issue data (HTTP 404).';
+    if (error?.status === 429) return 'Jira rate limited a required data request (HTTP 429).';
+    if (error?.kind === 'timeout') return 'A required Jira data request timed out.';
+    if (error?.kind === 'network') return 'A required Jira data request failed because the connection was interrupted.';
+    if (error?.kind === 'invalid-response') return 'Jira returned a response that did not contain the required data.';
+    return 'Some pages or linked issue details could not be verified. Counts that depend on them remain unavailable.';
 }
 
 function formatRefreshTime(date) {
@@ -73,6 +94,7 @@ function App() {
             <Sidebar
                 activePage={activePage}
                 isMobileOpen={mobileMenuOpen}
+                id="jirapilot-sidebar"
                 onClose={() => setMobileMenuOpen(false)}
                 onNavigate={handleNavigate}
             />
@@ -93,6 +115,7 @@ function App() {
                     projects={jiraData.projects}
                     onProjectChange={setSelectedProjectId}
                     onMenuToggle={() => setMobileMenuOpen((isOpen) => !isOpen)}
+                    isMobileMenuOpen={mobileMenuOpen}
                     lastRefreshed={formatRefreshTime(jiraData.lastRefreshed)}
                     isLoading={jiraData.projectStatus === 'loading'
                         || (activePage === 'sprints'
@@ -108,9 +131,9 @@ function App() {
                 {activePage === 'assistant' && (
                     <div className="page-content page-content--narrow">
                         <PageIntro
-                            eyebrow="YOUR PROJECT COPILOT"
+                            eyebrow="AI PREVIEW"
                             title="AI Assistant"
-                            description="Get a clearer view of your project with grounded summaries and next-step recommendations."
+                            description="Rovo summaries and recommendations are planned. JiraPilot currently shows verified Jira analytics in the dashboard and project views."
                         />
                         <AIAssistantPanel projectName={projectName} />
                     </div>
@@ -236,8 +259,8 @@ function DashboardPage({ metrics, projects, issues, projectName, onLoadMore, has
             </section>
 
             <section className="metric-grid" aria-label={`${projectName} metrics`}>
-                <MetricCard label="Total open issues" value={formatMetric(metrics.open)} caption={getMetricCaption(metrics.open, 'Unresolved issues visible to you')} icon="layers" accent="blue" incomplete={!metrics.open.complete} />
-                <MetricCard label="Overdue tasks" value={formatMetric(metrics.overdue)} caption={getMetricCaption(metrics.overdue, 'Unresolved and due before today')} icon="alert" accent="rose" incomplete={!metrics.overdue.complete} />
+                <MetricCard label="Open issues" value={formatMetric(metrics.open)} caption={getMetricCaption(metrics.open, 'Unresolved issues visible to you')} icon="layers" accent="blue" incomplete={!metrics.open.complete} />
+                <MetricCard label="Overdue issues" value={formatMetric(metrics.overdue)} caption={getMetricCaption(metrics.overdue, 'Unresolved and due before today')} icon="alert" accent="rose" incomplete={!metrics.overdue.complete} />
                 <MetricCard label="Due soon" value={formatMetric(metrics.dueSoon)} caption={getMetricCaption(metrics.dueSoon, 'Today through the next 7 days')} icon="calendar" accent="amber" incomplete={!metrics.dueSoon.complete} />
                 <MetricCard label="Blocked issues" value={formatMetric(metrics.blocked)} caption={metrics.blocked.complete ? 'Unique open issues with a verified unresolved blocker' : metrics.blocked.note || 'Some linked issues could not be verified'} icon="block" accent="violet" incomplete={!metrics.blocked.complete} />
             </section>
@@ -446,15 +469,25 @@ function ReportsPage({ onNavigate }) {
             <PageIntro
                 eyebrow="PROJECT UPDATES"
                 title="Reports"
-                description="A home for clear, shareable project updates."
+                description="Saved and shareable JiraPilot reports are planned; no reports or exports are available yet."
             />
-            <StatePanel
-                variant="empty"
-                title="Your reports will show up here"
-                message="Saved reports and weekly project summaries are planned for a later JiraPilot phase."
-                actionLabel="Back to dashboard"
-                onAction={() => onNavigate('dashboard')}
-            />
+            <section className="panel reports-preview" aria-labelledby="reports-preview-title">
+                <div className="reports-preview__heading">
+                    <div>
+                        <p className="eyebrow">PLANNED FEATURE</p>
+                        <h2 id="reports-preview-title">Reports are not available yet</h2>
+                    </div>
+                    <span className="preview-pill">Planned</span>
+                </div>
+                <p className="reports-preview__description">JiraPilot currently provides live, read-only analytics. Saved snapshots and report exports are not implemented.</p>
+                <h3>Possible future reports</h3>
+                <ul className="reports-preview__list">
+                    <li>Project health summaries for the selected project</li>
+                    <li>Sprint delivery and velocity summaries for a selected board</li>
+                    <li>Shareable weekly updates based on verified Jira metrics</li>
+                </ul>
+                <button className="state-action" type="button" onClick={() => onNavigate('dashboard')}>View live dashboard</button>
+            </section>
         </div>
     );
 }

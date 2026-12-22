@@ -2,7 +2,7 @@
 
 ## Purpose
 
-JiraPilot is a read-only Jira global page for project health, issue analytics, and board-specific sprint delivery signals. Phase 3 Milestones 1–6 are implemented. The React Custom UI reads Jira data as the current user and presents verified metrics with explicit partial and unavailable states.
+JiraPilot is a read-only Jira global page for project health, issue analytics, and board-specific sprint delivery signals. Phase 3 Milestones 1–7 are implemented. The React Custom UI reads Jira data as the current user and presents verified metrics with explicit partial and unavailable states.
 
 ## Architecture and access model
 
@@ -21,7 +21,7 @@ JiraPilot is a read-only Jira global page for project health, issue analytics, a
 4. **Scrum boards and sprints:** Board and sprint selection, active sprint issue lists and progress, closed-sprint team velocity, and a Jira-history-based burndown when it can be verified.
 5. **Partial-data handling:** Incomplete pagination, missing required fields, inaccessible linked issues, and API failures are represented as partial, unavailable, or error states rather than fabricated zeros.
 
-The AI Assistant and Reports pages are previews. Rovo and other AI services are not connected, no AI recommendations are generated, and no Jira data is sent to an AI service.
+The AI Assistant and Reports pages are planned-feature previews. Rovo and other AI services are not connected, the example prompts are static, saved reports and exports are not implemented, no AI recommendations are generated, and no Jira data is sent to an AI service.
 
 ## Metric definitions
 

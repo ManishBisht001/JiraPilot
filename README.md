@@ -2,9 +2,13 @@
 
 JiraPilot is a read-only Jira global page for project health and delivery analytics. It uses the signed-in user's Jira access and displays partial or unavailable results when Jira does not return enough data to verify a metric.
 
+## Problem JiraPilot solves
+
+Project and sprint signals are spread across Jira projects, issue lists, boards, sprint views, and issue history. JiraPilot brings the currently visible data into one explainable dashboard so teams can review workload, delivery signals, project health, and sprint performance without changing Jira data.
+
 ## Current implementation
 
-Phase 3 Milestones 1–6 are implemented. The app includes:
+Phase 3 Milestones 1–7 are implemented. The app includes:
 
 - A portfolio dashboard with visible project health signals, overdue work, due-soon work, verified blockers, and recent issues.
 - Project analytics for total, unresolved, current Done, overdue, and due-soon issues within the selected project scope.
@@ -17,7 +21,7 @@ The completion chart groups **issues currently in the Done status category** by 
 
 ## AI and future features
 
-The AI Assistant page and dashboard panel are previews only. JiraPilot does not currently connect to Rovo or another AI service, generate AI recommendations, or send Jira data to an AI service. The suggested prompts only show preview feedback. Saved reports and weekly summaries are also not implemented.
+The AI Assistant page and dashboard panel are previews only. JiraPilot does not currently connect to Rovo or another AI service, generate AI recommendations, or send Jira data to an AI service. Example prompts are static text and do not trigger a response. Saved reports, exports, and weekly summaries are not implemented.
 
 ## Technology stack
 
@@ -134,7 +138,7 @@ There are no Jira write scopes.
 - Sprint progress and velocity use visible issue counts and current status categories, not story points or historical sprint-end snapshots.
 - Burndown depends on complete issue, status, sprint membership, and changelog data. A chart is withheld when those histories cannot be reconstructed safely.
 - Team velocity loads closed sprint issue pages from the selected board, with up to three sprint requests in flight. Large boards can take time or hit Jira rate limits.
-- Reports, Rovo integration, and AI-generated summaries or recommendations are future work. No AI advice is currently implemented.
+- Reports, exports, Rovo integration, and AI-generated summaries or recommendations are future work. No AI advice is currently implemented.
 - This repository has not been live-tested against every Jira permission configuration, project workflow, board, or tenant-specific status setup.
 
 ## Project scope notes

@@ -1,5 +1,5 @@
 import { requestJira } from '@forge/bridge';
-import { fetchAllSprintIssues } from './jiraClient';
+import { fetchAllIssues, fetchAllSprintIssues } from './jiraClient';
 
 jest.mock('@forge/bridge', () => ({ requestJira: jest.fn() }));
 
@@ -32,5 +32,56 @@ describe('fetchAllSprintIssues', () => {
 
         expect(result.issues).toEqual([repeatedIssue]);
         expect(result.complete).toBe(false);
+    });
+});
+
+describe('fetchAllIssues pagination completeness', () => {
+    beforeEach(() => requestJira.mockReset());
+
+    it('reports a missing continuation token before Jira confirms the final page', async () => {
+        requestJira.mockResolvedValueOnce(response({ issues: [], isLast: false }));
+
+        const result = await fetchAllIssues({ jql: 'project = APP', fields: ['key'] });
+
+        expect(result.complete).toBe(false);
+        expect(result.reason).toEqual(expect.objectContaining({ code: 'pagination-missing-token' }));
+    });
+
+    it('reports a repeated continuation token as incomplete', async () => {
+        requestJira
+            .mockResolvedValueOnce(response({ issues: [], isLast: false, nextPageToken: 'repeat' }))
+            .mockResolvedValueOnce(response({ issues: [], isLast: false, nextPageToken: 'repeat' }));
+
+        const result = await fetchAllIssues({ jql: 'project = APP', fields: ['key'] });
+
+        expect(result.complete).toBe(false);
+        expect(result.reason).toEqual(expect.objectContaining({ code: 'pagination-repeated-token' }));
+        expect(requestJira).toHaveBeenCalledTimes(2);
+    });
+
+    it('reports safe page-limit exhaustion as incomplete', async () => {
+        requestJira.mockImplementation(() => Promise.resolve(response({
+            issues: [],
+            isLast: false,
+            nextPageToken: `page-${requestJira.mock.calls.length}`
+        })));
+
+        const result = await fetchAllIssues({ jql: 'project = APP', fields: ['key'] });
+
+        expect(result.complete).toBe(false);
+        expect(result.reason).toEqual(expect.objectContaining({ code: 'pagination-page-limit' }));
+        expect(requestJira).toHaveBeenCalledTimes(1000);
+    });
+
+    it('completes after a verified final page', async () => {
+        requestJira
+            .mockResolvedValueOnce(response({ issues: [{ key: 'APP-1' }], isLast: false, nextPageToken: 'next' }))
+            .mockResolvedValueOnce(response({ issues: [{ key: 'APP-2' }], isLast: true }));
+
+        const result = await fetchAllIssues({ jql: 'project = APP', fields: ['key'] });
+
+        expect(result.complete).toBe(true);
+        expect(result.reason).toBeNull();
+        expect(result.issues.map((issue) => issue.key)).toEqual(['APP-1', 'APP-2']);
     });
 });

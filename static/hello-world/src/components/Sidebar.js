@@ -8,9 +8,9 @@ const navigationItems = [
     { id: 'reports', label: 'Reports', icon: 'reports' }
 ];
 
-function Sidebar({ activePage, isMobileOpen, onClose, onNavigate }) {
+function Sidebar({ activePage, isMobileOpen, onClose, onNavigate, id }) {
     return (
-        <aside className={`sidebar${isMobileOpen ? ' sidebar--open' : ''}`} aria-label="JiraPilot navigation">
+        <aside id={id} className={`sidebar${isMobileOpen ? ' sidebar--open' : ''}`} aria-label="JiraPilot navigation">
             <div className="brand-row">
                 <div className="brand-mark" aria-hidden="true">
                     <span className="brand-mark__shape brand-mark__shape--one" />
@@ -19,7 +19,7 @@ function Sidebar({ activePage, isMobileOpen, onClose, onNavigate }) {
                 </div>
                 <div className="brand-copy">
                     <span className="brand-name">JiraPilot</span>
-                    <span className="brand-caption">AI Project Manager</span>
+                    <span className="brand-caption">Jira project intelligence</span>
                 </div>
                 <button className="icon-button sidebar-close" type="button" onClick={onClose} aria-label="Close navigation">
                     <Icon name="close" />
@@ -53,7 +53,7 @@ function Sidebar({ activePage, isMobileOpen, onClose, onNavigate }) {
             >
                 <span className="assistant-nav-icon"><Icon name="sparkles" size={18} /></span>
                 <span>AI Assistant</span>
-                <span className="nav-item__dot" aria-label="Preview" />
+                <span className="nav-item__soon">PREVIEW</span>
             </button>
 
             <div className="sidebar-spacer" />
@@ -65,16 +65,6 @@ function Sidebar({ activePage, isMobileOpen, onClose, onNavigate }) {
                 </div>
             </div>
 
-            <div className="profile-row">
-                <div className="profile-avatar" aria-hidden="true">You</div>
-                <div className="profile-copy">
-                    <span className="profile-name">Signed-in user</span>
-                    <span className="profile-role">Jira account</span>
-                </div>
-                <button className="icon-button profile-menu" type="button" aria-label="Profile options">
-                    <span className="more-dots">•••</span>
-                </button>
-            </div>
         </aside>
     );
 }

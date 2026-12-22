@@ -3,6 +3,7 @@ import { fetchAllIssues, fetchIssuePage, fetchProjects, JiraApiError, JiraPartia
 import {
     buildDashboardModel,
     collectBlockingReferences,
+    hasIncompleteDashboardData,
     mergeRecentIssues
 } from '../data/normalizeJiraData';
 
@@ -46,26 +47,124 @@ function normalizeSearchResult(result) {
 
     const error = result.reason;
     if (error instanceof JiraPartialResultError) {
-        return { issues: error.items, complete: false, error: error.cause || error };
+        return {
+            issues: error.items,
+            complete: false,
+            error: error.cause,
+            reason: error.reason
+        };
     }
-    return { issues: [], complete: false, error };
+    return { issues: [], complete: false, error, reason: null };
 }
 
 function getErrorMessage(error) {
-    if (error instanceof JiraApiError || error instanceof JiraPartialResultError) {
-        return error.message;
-    }
+    const source = error instanceof JiraPartialResultError ? error.cause || error : error;
+    if (source?.status === 401) return 'Jira could not authenticate your session. Refresh Jira and try again.';
+    if (source?.status === 403) return 'Jira denied access to some issue data. Check your project and issue permissions.';
+    if (source?.status === 404) return 'Jira could not find the requested issue data, or your account cannot view it.';
+    if (source?.status === 429) return 'Jira is temporarily rate limiting requests. Wait a moment and retry.';
+    if (source?.kind === 'timeout') return 'Jira did not respond in time. Check your connection and retry.';
+    if (source?.kind === 'network') return 'The Jira connection failed. Check your connection and retry.';
+    if (source?.kind === 'invalid-response') return 'Jira returned a response the app could not read. Retry the request.';
     return 'Jira data could not be loaded. Try again.';
 }
 
-async function verifyBlockingIssues(openResult) {
+function addDiagnostic(diagnostics, diagnostic) {
+    if (!diagnostic?.code || diagnostics.some((item) => item.message === diagnostic.message && item.status === diagnostic.status)) {
+        return;
+    }
+    diagnostics.push(diagnostic);
+}
+
+function requestDiagnostic(error, code = 'jira-request-failed') {
+    const source = error instanceof JiraPartialResultError ? error.cause || error : error;
+    const status = source?.status ?? error?.status ?? null;
+    const kind = source?.kind || error?.kind || 'api';
+    let message;
+
+    if (status === 401) {
+        message = 'Jira could not authenticate a required data request (HTTP 401).';
+    } else if (status === 403) {
+        message = 'Jira denied access to a required data request (HTTP 403).';
+    } else if (status === 404) {
+        message = 'Jira could not find or allow access to required issue data (HTTP 404).';
+    } else if (status === 429) {
+        message = 'Jira rate limited a required data request (HTTP 429).';
+    } else if (status != null) {
+        message = `Jira could not complete a required data request (HTTP ${status}).`;
+    } else if (kind === 'timeout') {
+        message = 'A required Jira data request timed out.';
+    } else if (kind === 'network') {
+        message = 'A required Jira data request failed because the connection was interrupted.';
+    } else if (kind === 'invalid-response') {
+        message = 'Jira returned a response that did not contain the required data.';
+    } else {
+        message = 'Jira could not verify a required data request.';
+    }
+
+    return { code, kind, status, message };
+}
+
+function addResultDiagnostics(diagnostics, result, label) {
+    if (result.reason) addDiagnostic(diagnostics, result.reason);
+    if (result.error) addDiagnostic(diagnostics, requestDiagnostic(result.error, `${label}-request-failed`));
+    if (!result.complete && !result.reason && !result.error) {
+        addDiagnostic(diagnostics, {
+            code: `${label}-incomplete`,
+            kind: 'incomplete-data',
+            status: null,
+            message: `Jira did not return a complete ${label} result.`
+        });
+    }
+}
+
+function summarizeDiagnostics(diagnostics) {
+    const unique = diagnostics.filter((diagnostic, index) => diagnostics.findIndex((candidate) => (
+        candidate.message === diagnostic.message && candidate.status === diagnostic.status
+    )) === index);
+    const primary = unique.find((diagnostic) => diagnostic.kind === 'timeout') || unique[0];
+
+    return {
+        kind: primary?.kind || 'incomplete-data',
+        status: primary?.status ?? null,
+        diagnostics: unique,
+        message: unique.map((diagnostic) => diagnostic.message).join(' ')
+    };
+}
+
+function recordBlockerIssue(issue, resolutionByKey, diagnostics) {
+    if (!issue?.key) {
+        addDiagnostic(diagnostics, {
+            code: 'linked-issue-key-missing',
+            kind: 'blocker-validation',
+            status: null,
+            message: 'Jira returned linked issue data without an issue key.'
+        });
+        return;
+    }
+    if (!Object.prototype.hasOwnProperty.call(issue.fields || {}, 'resolution')) {
+        addDiagnostic(diagnostics, {
+            code: 'linked-issue-resolution-missing',
+            kind: 'blocker-validation',
+            status: null,
+            message: 'Jira omitted resolution data for a linked issue.'
+        });
+        return;
+    }
+    resolutionByKey.set(issue.key, issue.fields.resolution == null);
+}
+
+export async function verifyBlockingIssues(openResult) {
     const references = collectBlockingReferences(openResult.issues);
     const blockerKeys = [...new Set(references.references.map((reference) => reference.blockerKey))];
     const resolutionByKey = new Map();
+    const diagnostics = [...references.reasons];
     let complete = openResult.complete && references.complete;
 
+    addResultDiagnostics(diagnostics, openResult, 'open-issue');
+
     if (!blockerKeys.length) {
-        return { resolutionByKey, complete };
+        return { resolutionByKey, complete, diagnostics };
     }
 
     for (let start = 0; start < blockerKeys.length; start += BLOCKER_KEY_BATCH_SIZE) {
@@ -73,6 +172,12 @@ async function verifyBlockingIssues(openResult) {
         const validKeys = batch.filter((key) => /^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(key));
         if (validKeys.length !== batch.length) {
             complete = false;
+            addDiagnostic(diagnostics, {
+                code: 'linked-issue-key-invalid',
+                kind: 'blocker-validation',
+                status: null,
+                message: 'A linked issue key has an unsupported format, so its resolution could not be checked.'
+            });
         }
         if (!validKeys.length) {
             continue;
@@ -84,32 +189,46 @@ async function verifyBlockingIssues(openResult) {
             if (!result.complete) {
                 complete = false;
             }
+            addResultDiagnostics(diagnostics, result, 'linked-issue');
 
             result.issues.forEach((issue) => {
-                if (!Object.prototype.hasOwnProperty.call(issue.fields || {}, 'resolution')) {
-                    complete = false;
-                    return;
-                }
-                resolutionByKey.set(issue.key, issue.fields.resolution == null);
+                recordBlockerIssue(issue, resolutionByKey, diagnostics);
             });
 
             if (validKeys.some((key) => !resolutionByKey.has(key))) {
                 // The linked issue might be resolved, inaccessible, or removed. Its state is not verified.
                 complete = false;
+                addDiagnostic(diagnostics, {
+                    code: 'linked-issue-not-returned',
+                    kind: 'blocker-validation',
+                    status: null,
+                    message: 'Jira did not return one or more linked issues; they may be inaccessible or removed.'
+                });
             }
         } catch (error) {
             complete = false;
             if (error instanceof JiraPartialResultError) {
+                addDiagnostic(diagnostics, error.reason);
+            }
+            addDiagnostic(diagnostics, requestDiagnostic(error, 'linked-issue-request-failed'));
+            if (error instanceof JiraPartialResultError) {
                 error.items.forEach((issue) => {
-                    if (Object.prototype.hasOwnProperty.call(issue.fields || {}, 'resolution')) {
-                        resolutionByKey.set(issue.key, issue.fields.resolution == null);
-                    }
+                    recordBlockerIssue(issue, resolutionByKey, diagnostics);
                 });
             }
         }
     }
 
-    return { resolutionByKey, complete };
+    if (!complete && !diagnostics.length) {
+        addDiagnostic(diagnostics, {
+            code: 'blocker-verification-incomplete',
+            kind: 'incomplete-data',
+            status: null,
+            message: 'Jira could not verify all linked blocker details.'
+        });
+    }
+
+    return { resolutionByKey, complete, diagnostics };
 }
 
 function makeEmptyDashboard() {
@@ -240,12 +359,26 @@ export default function useJiraDashboardData(selectedProjectId) {
                 selectedProjectId
             });
 
-            const errors = [totalResult.error, openResult.error, completedResult.error, overdueResult.error, dueSoonResult.error, staleResult.error, recentError]
-                .filter(Boolean);
-            const displayError = errors.find((error) => error.kind === 'timeout') || errors[0] || null;
-            const isPartial = errors.length > 0
-                || Object.values(model.metrics).some((metric) => !metric.complete)
-                || model.completionTrend.status !== 'ready';
+            const diagnostics = [];
+            addResultDiagnostics(diagnostics, totalResult, 'total-issue');
+            addResultDiagnostics(diagnostics, openResult, 'open-issue');
+            addResultDiagnostics(diagnostics, completedResult, 'completed-issue');
+            addResultDiagnostics(diagnostics, overdueResult, 'overdue-issue');
+            addResultDiagnostics(diagnostics, dueSoonResult, 'due-soon-issue');
+            addResultDiagnostics(diagnostics, staleResult, 'stale-issue');
+            if (recentError) addDiagnostic(diagnostics, requestDiagnostic(recentError, 'recent-issue-request-failed'));
+            blockerResult.diagnostics.forEach((diagnostic) => addDiagnostic(diagnostics, diagnostic));
+
+            const isPartial = hasIncompleteDashboardData(model, diagnostics);
+            if (isPartial && diagnostics.length === 0) {
+                diagnostics.push({
+                    code: 'dashboard-metric-incomplete',
+                    kind: 'incomplete-data',
+                    status: null,
+                    message: 'One or more required dashboard metrics could not be verified.'
+                });
+            }
+            const displayError = isPartial ? summarizeDiagnostics(diagnostics) : null;
             setDashboard(model);
             setDashboardError(displayError);
             setDashboardStatus(isPartial ? 'partial' : 'ready');

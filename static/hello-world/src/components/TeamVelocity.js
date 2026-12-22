@@ -1,5 +1,6 @@
 import React from 'react';
 import StatePanel from './StatePanel';
+import useElementWidth from '../hooks/useElementWidth';
 
 const CHART_WIDTH = 760;
 const CHART_HEIGHT = 292;
@@ -16,8 +17,8 @@ function formatCount(row) {
     return row.countPartial ? `≥${row.completedCount.toLocaleString()}` : 'Unavailable';
 }
 
-function getChartGeometry(rows, average) {
-    const plotWidth = CHART_WIDTH - PADDING.left - PADDING.right;
+function getChartGeometry(rows, average, chartWidth) {
+    const plotWidth = chartWidth - PADDING.left - PADDING.right;
     const plotHeight = CHART_HEIGHT - PADDING.top - PADDING.bottom;
     const maximum = Math.max(1, average || 0, ...rows.map((row) => row.completedCount));
     const y = (value) => PADDING.top + ((maximum - value) / maximum) * plotHeight;
@@ -28,6 +29,8 @@ function getChartGeometry(rows, average) {
 }
 
 function TeamVelocity({ status, data, boardName, onRetry }) {
+    const [chartRef, measuredWidth] = useElementWidth(CHART_WIDTH);
+    const chartWidth = Math.max(280, measuredWidth);
     return (
         <section className="panel team-velocity-panel">
             <div className="panel-heading">
@@ -76,30 +79,31 @@ function TeamVelocity({ status, data, boardName, onRetry }) {
                     )}
 
                     {data.rows.some((row) => row.countComplete && row.dateComplete) && (
-                        <div className="velocity-chart-wrap">
+                        <div className="velocity-chart-wrap" ref={chartRef}>
                             <h3>Verified completed issues by sprint</h3>
                             <p className="velocity-chart-caption">Most recent verified sprints, ordered by close date.</p>
                             <svg
-                                className="velocity-chart"
-                                viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+                                className={`velocity-chart${chartWidth < 520 ? ' velocity-chart--compact' : ''}`}
+                                viewBox={`0 0 ${chartWidth} ${CHART_HEIGHT}`}
                                 role="img"
                                 aria-label={`Completed visible issues for ${Math.min(12, data.rows.filter((row) => row.countComplete && row.dateComplete).length)} recent verified closed sprints`}
                             >
                                 {(() => {
                                     const rows = data.rows.filter((row) => row.countComplete && row.dateComplete).slice(0, 12).reverse();
-                                    const geometry = getChartGeometry(rows, data.average);
+                                    const geometry = getChartGeometry(rows, data.average, chartWidth);
                                     const ticks = [...new Set([geometry.maximum, Math.floor(geometry.maximum / 2), 0])];
+                                    const labelLength = chartWidth < 360 ? 3 : chartWidth < 520 ? 5 : 11;
 
                                     return (
                                         <>
                                             {ticks.map((tick) => (
                                                 <g key={`velocity-tick-${tick}`}>
-                                                    <line className="velocity-gridline" x1={PADDING.left} x2={CHART_WIDTH - PADDING.right} y1={geometry.y(tick)} y2={geometry.y(tick)} />
+                                                    <line className="velocity-gridline" x1={PADDING.left} x2={chartWidth - PADDING.right} y1={geometry.y(tick)} y2={geometry.y(tick)} />
                                                     <text className="velocity-axis-label" x={PADDING.left - 9} y={geometry.y(tick) + 3} textAnchor="end">{tick}</text>
                                                 </g>
                                             ))}
                                             <line className="velocity-axis" x1={PADDING.left} x2={PADDING.left} y1={PADDING.top} y2={PADDING.top + geometry.plotHeight} />
-                                            <line className="velocity-axis" x1={PADDING.left} x2={CHART_WIDTH - PADDING.right} y1={PADDING.top + geometry.plotHeight} y2={PADDING.top + geometry.plotHeight} />
+                                            <line className="velocity-axis" x1={PADDING.left} x2={chartWidth - PADDING.right} y1={PADDING.top + geometry.plotHeight} y2={PADDING.top + geometry.plotHeight} />
                                             <text className="velocity-axis-title" x={PADDING.left} y={14}>Completed visible issues</text>
                                             {rows.map((row, index) => {
                                                 const x = PADDING.left + index * geometry.slotWidth + (geometry.slotWidth - geometry.barWidth) / 2;
@@ -111,13 +115,13 @@ function TeamVelocity({ status, data, boardName, onRetry }) {
                                                             <title>{`${row.name}: ${row.completedCount} completed visible issues`}</title>
                                                         </rect>
                                                         <text className="velocity-value-label" x={x + geometry.barWidth / 2} y={top - 7} textAnchor="middle">{row.completedCount}</text>
-                                                        <text className="velocity-axis-label" x={x + geometry.barWidth / 2} y={CHART_HEIGHT - 28} textAnchor="middle">{row.name.length > 12 ? `${row.name.slice(0, 11)}…` : row.name}</text>
+                                                        <text className="velocity-axis-label" x={x + geometry.barWidth / 2} y={CHART_HEIGHT - 28} textAnchor="middle">{row.name.length > labelLength ? `${row.name.slice(0, labelLength)}…` : row.name}</text>
                                                         <title>{`${row.name}, closed ${formatDate(row.completeDate)}`}</title>
                                                     </g>
                                                 );
                                             })}
                                             {data.average != null && (
-                                                <line className="velocity-average-line" x1={PADDING.left} x2={CHART_WIDTH - PADDING.right} y1={geometry.y(data.average)} y2={geometry.y(data.average)}>
+                                                <line className="velocity-average-line" x1={PADDING.left} x2={chartWidth - PADDING.right} y1={geometry.y(data.average)} y2={geometry.y(data.average)}>
                                                     <title>{`Average: ${data.average.toFixed(1)} completed issues`}</title>
                                                 </line>
                                             )}

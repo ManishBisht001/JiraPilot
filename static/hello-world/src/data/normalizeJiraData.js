@@ -89,7 +89,7 @@ function buildCompletionTrend(issues, complete, now = new Date()) {
 
 function getHealth(metrics) {
     const requiredMetrics = [
-        ['open issues', metrics.open],
+        ['unresolved issues', metrics.open],
         ['overdue issues', metrics.overdue],
         ['due-soon issues', metrics.dueSoon],
         ['stale issues', metrics.stale],
@@ -121,7 +121,7 @@ function getHealth(metrics) {
     }
     if (metrics.unresolvedBlockers.value > 0) {
         const blockedCount = metrics.blocked.value;
-        reasons.push(`${metrics.unresolvedBlockers.value} unresolved ${metrics.unresolvedBlockers.value === 1 ? 'blocker affects' : 'blockers affect'} ${blockedCount} visible open ${blockedCount === 1 ? 'issue' : 'issues'}`);
+        reasons.push(`${metrics.unresolvedBlockers.value} unresolved ${metrics.unresolvedBlockers.value === 1 ? 'blocker affects' : 'blockers affect'} ${blockedCount} visible unresolved ${blockedCount === 1 ? 'issue' : 'issues'}`);
     }
 
     if (metrics.overdue.value > 0) {
@@ -204,22 +204,22 @@ export function collectBlockingReferences(issues = []) {
     };
     const unique = uniqueIssues(issues);
     if (unique.length !== issues.length) {
-        addReason('duplicate-open-issues', 'Jira returned duplicate open issue rows, so blocker verification is incomplete.');
+        addReason('duplicate-open-issues', 'Jira returned duplicate unresolved issue rows, so blocker verification is incomplete.');
     }
 
     unique.forEach((issue) => {
         const fields = getIssueFields(issue);
         const projectKey = getProjectKey(issue);
         if (!issue?.key) {
-            addReason('open-issue-key-missing', 'Jira omitted an issue key from an open issue row.');
+            addReason('open-issue-key-missing', 'Jira omitted an issue key from an unresolved issue row.');
             return;
         }
         if (!projectKey) {
-            addReason('open-issue-project-missing', 'Jira omitted the project key for an open issue.');
+            addReason('open-issue-project-missing', 'Jira omitted the project key for an unresolved issue.');
             return;
         }
         if (!Object.prototype.hasOwnProperty.call(fields, 'resolution')) {
-            addReason('open-issue-resolution-missing', 'Jira omitted resolution data for an open issue.');
+            addReason('open-issue-resolution-missing', 'Jira omitted resolution data for an unresolved issue.');
             return;
         }
         if (fields.resolution != null) {
@@ -227,7 +227,7 @@ export function collectBlockingReferences(issues = []) {
             return;
         }
         if (!Array.isArray(fields.issuelinks)) {
-            addReason('open-issue-links-missing', 'Jira omitted issue-link data for an open issue.');
+            addReason('open-issue-links-missing', 'Jira omitted issue-link data for an unresolved issue.');
             return;
         }
 

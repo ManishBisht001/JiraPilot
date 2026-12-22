@@ -1,5 +1,6 @@
 import React from 'react';
 import StatePanel from './StatePanel';
+import useElementWidth from '../hooks/useElementWidth';
 
 const CHART_WIDTH = 720;
 const CHART_HEIGHT = 300;
@@ -13,8 +14,8 @@ function formatDate(value, includeTime = false) {
     }).format(new Date(value));
 }
 
-function getChartGeometry(points, sprintStart, asOf) {
-    const plotWidth = CHART_WIDTH - PADDING.left - PADDING.right;
+function getChartGeometry(points, sprintStart, asOf, chartWidth) {
+    const plotWidth = chartWidth - PADDING.left - PADDING.right;
     const plotHeight = CHART_HEIGHT - PADDING.top - PADDING.bottom;
     const timeRange = Math.max(1, asOf - sprintStart);
     const maxRemaining = Math.max(0, ...points.map((point) => point.remaining));
@@ -41,6 +42,8 @@ function getChartGeometry(points, sprintStart, asOf) {
 }
 
 function SprintBurndownChart({ status, data, error, boardName, sprintName, onRetry }) {
+    const [chartRef, measuredWidth] = useElementWidth(CHART_WIDTH);
+    const chartWidth = Math.max(280, measuredWidth);
     return (
         <section className="panel burndown-panel">
             <div className="panel-heading">
@@ -91,16 +94,16 @@ function SprintBurndownChart({ status, data, error, boardName, sprintName, onRet
                     <p className="burndown-caption">
                         Remaining visible issues, reconstructed from complete Jira status and sprint membership history.
                     </p>
-                    <div className="burndown-chart-wrap">
+                    <div className="burndown-chart-wrap" ref={chartRef}>
                         <svg
                             className="burndown-chart"
-                            viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+                            viewBox={`0 0 ${chartWidth} ${CHART_HEIGHT}`}
                             role="img"
                             aria-label={`Sprint burndown for ${sprintName || 'selected sprint'} with ${data.points.length} verified points`}
                         >
                             <title>{`Sprint burndown: ${data.points.length} verified points`}</title>
                             {(() => {
-                                const geometry = getChartGeometry(data.points, data.sprintStart, data.asOf);
+                                const geometry = getChartGeometry(data.points, data.sprintStart, data.asOf, chartWidth);
                                 const yTicks = geometry.maxRemaining === 0
                                     ? [0]
                                     : [...new Set([geometry.maxRemaining, Math.floor(geometry.maxRemaining / 2), 0])];
@@ -112,7 +115,7 @@ function SprintBurndownChart({ status, data, error, boardName, sprintName, onRet
                                                 <line
                                                     className="burndown-gridline"
                                                     x1={PADDING.left}
-                                                    x2={CHART_WIDTH - PADDING.right}
+                                                    x2={chartWidth - PADDING.right}
                                                     y1={geometry.y(tick)}
                                                     y2={geometry.y(tick)}
                                                 />
@@ -129,7 +132,7 @@ function SprintBurndownChart({ status, data, error, boardName, sprintName, onRet
                                         <line
                                             className="burndown-axis"
                                             x1={PADDING.left}
-                                            x2={CHART_WIDTH - PADDING.right}
+                                            x2={chartWidth - PADDING.right}
                                             y1={PADDING.top + geometry.plotHeight}
                                             y2={PADDING.top + geometry.plotHeight}
                                         />

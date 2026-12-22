@@ -1,6 +1,7 @@
 import React from 'react';
 import MetricCard from './MetricCard';
 import StatePanel from './StatePanel';
+import useElementWidth from '../hooks/useElementWidth';
 
 const CHART_WIDTH = 720;
 const CHART_HEIGHT = 270;
@@ -11,8 +12,8 @@ function formatMetric(metric) {
     return metric.complete ? metric.value.toLocaleString() : `≥${metric.value.toLocaleString()}`;
 }
 
-function getChartGeometry(points) {
-    const plotWidth = CHART_WIDTH - PADDING.left - PADDING.right;
+function getChartGeometry(points, chartWidth) {
+    const plotWidth = chartWidth - PADDING.left - PADDING.right;
     const plotHeight = CHART_HEIGHT - PADDING.top - PADDING.bottom;
     const maximum = Math.max(1, ...points.map((point) => point.count));
     const slotWidth = plotWidth / Math.max(points.length, 1);
@@ -23,6 +24,8 @@ function getChartGeometry(points) {
 }
 
 function CompletionTrend({ trend }) {
+    const [chartRef, measuredWidth] = useElementWidth(CHART_WIDTH);
+    const chartWidth = Math.max(280, measuredWidth);
     if (!trend || trend.status !== 'ready') {
         const partial = trend?.status === 'partial';
         return (
@@ -37,7 +40,7 @@ function CompletionTrend({ trend }) {
     }
 
     const points = trend.points || [];
-    const geometry = getChartGeometry(points);
+    const geometry = getChartGeometry(points, chartWidth);
     const ticks = [...new Set([geometry.maximum, Math.floor(geometry.maximum / 2), 0])];
 
     return (
@@ -49,21 +52,21 @@ function CompletionTrend({ trend }) {
                 </div>
                 <span className="trend-badge">Verified cohort</span>
             </div>
-            <div className="project-trend__chart-wrap">
+            <div className="project-trend__chart-wrap" ref={chartRef}>
                 <svg
                     className="project-trend__chart"
-                    viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+                    viewBox={`0 0 ${chartWidth} ${CHART_HEIGHT}`}
                     role="img"
                     aria-label={`Resolution dates for current Done issues across six calendar months: ${points.map((point) => `${point.label} ${point.count}`).join(', ')}`}
                 >
                     {ticks.map((tick) => (
                         <g key={`completion-tick-${tick}`}>
-                            <line className="project-trend__gridline" x1={PADDING.left} x2={CHART_WIDTH - PADDING.right} y1={geometry.y(tick)} y2={geometry.y(tick)} />
+                            <line className="project-trend__gridline" x1={PADDING.left} x2={chartWidth - PADDING.right} y1={geometry.y(tick)} y2={geometry.y(tick)} />
                             <text className="project-trend__axis-label" x={PADDING.left - 9} y={geometry.y(tick) + 3} textAnchor="end">{tick}</text>
                         </g>
                     ))}
                     <line className="project-trend__axis" x1={PADDING.left} x2={PADDING.left} y1={PADDING.top} y2={PADDING.top + geometry.plotHeight} />
-                    <line className="project-trend__axis" x1={PADDING.left} x2={CHART_WIDTH - PADDING.right} y1={PADDING.top + geometry.plotHeight} y2={PADDING.top + geometry.plotHeight} />
+                    <line className="project-trend__axis" x1={PADDING.left} x2={chartWidth - PADDING.right} y1={PADDING.top + geometry.plotHeight} y2={PADDING.top + geometry.plotHeight} />
                     <text className="project-trend__axis-title" x={PADDING.left} y={15}>Current Done issues resolved</text>
                     {points.map((point, index) => {
                         const x = PADDING.left + index * geometry.slotWidth + (geometry.slotWidth - geometry.barWidth) / 2;
@@ -103,7 +106,7 @@ function ProjectAnalytics({ metrics, completionTrend, projectName }) {
 
             <div className="analytics-metric-grid" aria-label={`${projectName || 'All projects'} metrics`}>
                 <MetricCard label="Total issues" value={formatMetric(metrics.total)} caption={metrics.total.complete ? 'All visible issues in scope' : 'Visible total; partial results are marked'} icon="layers" accent="blue" incomplete={!metrics.total.complete} />
-                <MetricCard label="Open issues" value={formatMetric(metrics.open)} caption="Unresolved issues" icon="layers" accent="violet" incomplete={!metrics.open.complete} />
+                <MetricCard label="Unresolved issues" value={formatMetric(metrics.open)} caption="Issues with no Jira resolution; may overlap with Done-category issues" icon="layers" accent="violet" incomplete={!metrics.open.complete} />
                 <MetricCard label="Completed issues" value={formatMetric(metrics.completed)} caption="Current Done status category" icon="check" accent="green" incomplete={!metrics.completed.complete} />
                 <MetricCard label="Overdue issues" value={formatMetric(metrics.overdue)} caption="Unresolved; due before today" icon="alert" accent="rose" incomplete={!metrics.overdue.complete} />
                 <MetricCard label="Due soon" value={formatMetric(metrics.dueSoon)} caption="Unresolved; due today through 7 days" icon="calendar" accent="amber" incomplete={!metrics.dueSoon.complete} />

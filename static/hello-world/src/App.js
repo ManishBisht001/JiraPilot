@@ -131,11 +131,16 @@ function App() {
                 {activePage === 'assistant' && (
                     <div className="page-content page-content--narrow">
                         <PageIntro
-                            eyebrow="AI PREVIEW"
+                            eyebrow="ATLASSIAN FORGE AI"
                             title="AI Assistant"
-                            description="Rovo summaries and recommendations are planned. JiraPilot currently shows verified Jira analytics in the dashboard and project views."
+                            description="Ask questions about verified aggregate Jira metrics. The assistant labels partial or unavailable data and does not inspect individual issues."
                         />
-                        <AIAssistantPanel projectName={projectName} />
+                        <AIAssistantPanel
+                            projectName={selectedProject?.name || 'All projects'}
+                            projectScopeKey={selectedProjectId}
+                            scope={selectedProject ? 'selected-project' : 'all-visible-projects'}
+                            metrics={jiraData.dashboard.metrics}
+                        />
                     </div>
                 )}
 
@@ -212,6 +217,7 @@ function App() {
                                 isLoadingMore={jiraData.isLoadingMore}
                                 loadMoreError={jiraData.loadMoreError}
                                 sprintData={sprintData}
+                                onNavigate={handleNavigate}
                             />
                         )}
                         {activePage === 'projects' && (
@@ -244,7 +250,7 @@ function getMetricCaption(metric, defaultCaption) {
     return defaultCaption;
 }
 
-function DashboardPage({ metrics, projects, issues, projectName, onLoadMore, hasMoreIssues, isLoadingMore, loadMoreError, sprintData }) {
+function DashboardPage({ metrics, projects, issues, projectName, onLoadMore, hasMoreIssues, isLoadingMore, loadMoreError, sprintData, onNavigate }) {
     return (
         <div className="page-content page-content--dashboard">
             <section className="welcome-row" aria-label="Dashboard overview">
@@ -259,10 +265,10 @@ function DashboardPage({ metrics, projects, issues, projectName, onLoadMore, has
             </section>
 
             <section className="metric-grid" aria-label={`${projectName} metrics`}>
-                <MetricCard label="Open issues" value={formatMetric(metrics.open)} caption={getMetricCaption(metrics.open, 'Unresolved issues visible to you')} icon="layers" accent="blue" incomplete={!metrics.open.complete} />
+                <MetricCard label="Unresolved issues" value={formatMetric(metrics.open)} caption={getMetricCaption(metrics.open, 'Issues with no Jira resolution')} icon="layers" accent="blue" incomplete={!metrics.open.complete} />
                 <MetricCard label="Overdue issues" value={formatMetric(metrics.overdue)} caption={getMetricCaption(metrics.overdue, 'Unresolved and due before today')} icon="alert" accent="rose" incomplete={!metrics.overdue.complete} />
                 <MetricCard label="Due soon" value={formatMetric(metrics.dueSoon)} caption={getMetricCaption(metrics.dueSoon, 'Today through the next 7 days')} icon="calendar" accent="amber" incomplete={!metrics.dueSoon.complete} />
-                <MetricCard label="Blocked issues" value={formatMetric(metrics.blocked)} caption={metrics.blocked.complete ? 'Unique open issues with a verified unresolved blocker' : metrics.blocked.note || 'Some linked issues could not be verified'} icon="block" accent="violet" incomplete={!metrics.blocked.complete} />
+                <MetricCard label="Blocked issues" value={formatMetric(metrics.blocked)} caption={metrics.blocked.complete ? 'Unique unresolved issues with a verified unresolved blocker' : metrics.blocked.note || 'Some linked issues could not be verified'} icon="block" accent="violet" incomplete={!metrics.blocked.complete} />
             </section>
 
             <section className="content-grid content-grid--overview">
@@ -279,7 +285,7 @@ function DashboardPage({ metrics, projects, issues, projectName, onLoadMore, has
                     errorMessage={loadMoreError}
                     emptyMessage="There are no recent issues visible in the selected project scope."
                 />
-                <AIAssistantPanel compact projectName={projectName} />
+                <AIAssistantPanel compact projectName={projectName} onNavigate={onNavigate} />
             </section>
         </div>
     );
@@ -351,23 +357,25 @@ function SprintsPage({ data, projectSelectionInvalid = false }) {
                     )}
 
                     <section className="sprint-controls" aria-label="Sprint selection">
-                        <label htmlFor="sprint-board-select">SCRUM BOARD</label>
-                        <select
-                            id="sprint-board-select"
-                            value={data.selectedBoardId}
-                            onChange={(event) => data.setSelectedBoardId(event.target.value)}
-                            disabled={!data.boards.length}
-                        >
-                            <option value="">{data.boards.length ? 'Select a board' : 'No boards available'}</option>
-                            {data.boards.map((board) => (
-                                <option key={board.id} value={String(board.id)}>
-                                    {board.name}{board.location?.projectKey ? ` · ${board.location.projectKey}` : ''}
-                                </option>
-                            ))}
-                        </select>
+                        <div className="sprint-control-field">
+                            <label htmlFor="sprint-board-select">SCRUM BOARD</label>
+                            <select
+                                id="sprint-board-select"
+                                value={data.selectedBoardId}
+                                onChange={(event) => data.setSelectedBoardId(event.target.value)}
+                                disabled={!data.boards.length}
+                            >
+                                <option value="">{data.boards.length ? 'Select a board' : 'No boards available'}</option>
+                                {data.boards.map((board) => (
+                                    <option key={board.id} value={String(board.id)}>
+                                        {board.name}{board.location?.projectKey ? ` · ${board.location.projectKey}` : ''}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
 
                         {data.selectedBoardId && data.sprints.length > 0 && (
-                            <>
+                            <div className="sprint-control-field">
                                 <label htmlFor="sprint-select">SPRINT</label>
                                 <select
                                     id="sprint-select"
@@ -378,7 +386,7 @@ function SprintsPage({ data, projectSelectionInvalid = false }) {
                                         <option key={sprint.id} value={String(sprint.id)}>{getSprintLabel(sprint)}</option>
                                     ))}
                                 </select>
-                            </>
+                            </div>
                         )}
                     </section>
 

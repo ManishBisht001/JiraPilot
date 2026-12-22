@@ -4,11 +4,15 @@
   "main": "index.js",
   "license": "MIT",
   "private": true,
+  "scripts": {
+    "test": "node --test src/assistantService.test.cjs"
+  },
   "devDependencies": {
     "eslint": "^8.56.0",
     "eslint-plugin-react-hooks": "^4.6.0"
   },
   "dependencies": {
+    "@forge/llm": "1.1.2",
     "@forge/resolver": "2.0.2"
   }
 }

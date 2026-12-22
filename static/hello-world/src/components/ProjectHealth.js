@@ -42,7 +42,7 @@ function ProjectHealth({ projects, expanded = false }) {
                         </div>
 
                         <div className="project-health-item__signals" aria-label={`${project.name} issue and blocker counts`}>
-                            <span><strong>{formatValue(project.metrics.open)}</strong> open</span>
+                            <span><strong>{formatValue(project.metrics.open)}</strong> unresolved</span>
                             <span className={project.metrics.overdue.value > 0 ? 'text-danger' : ''}>
                                 {project.metrics.overdue.value > 0 && <Icon name="alert" size={12} />}
                                 <strong>{formatValue(project.metrics.overdue)}</strong> overdue
@@ -59,7 +59,7 @@ function ProjectHealth({ projects, expanded = false }) {
                 ))}
             </div>
             <p className="panel-footnote">
-                “At risk” means one or more overdue unresolved issues. “Needs attention” means no overdue issue, but a due-soon issue, a stale issue not updated in 14+ days, or a verified unresolved blocker exists. “No current alerts” requires complete checks with zero of those signals. Unresolved blockers are deduplicated by issue key and attributed to the affected open issue’s project; each affected issue is counted once.
+                “At risk” means one or more overdue unresolved issues. “Needs attention” means no overdue issue, but a due-soon issue, a stale issue not updated in 14+ days, or a verified unresolved blocker exists. “No current alerts” requires complete checks with zero of those signals. Unresolved blockers are deduplicated by issue key and attributed to the affected unresolved issue’s project; each affected issue is counted once.
             </p>
         </section>
     );
